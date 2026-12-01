@@ -40,10 +40,10 @@ func TestModelImagePolicyPersistsAndAppliesWithoutChangingIdentity(t *testing.T)
 	if err != nil || current.Identity() != identity || current.(diagnostic.ImageInputPolicy).ImageInputMode() != auto || view.ImageInput != auto {
 		t.Fatalf("same-model policy not hot applied: %+v %v", view, err)
 	}
-	before := store.records[settings.account]
+	before := store.records[settings.activeCredentialAccount()]
 	bad := "unsupported-setting"
 	request.ImageInput = &bad
-	if _, err := settings.Save(request, apply); !errors.Is(err, diagnostic.ErrInvalid) || store.records[settings.account] != before || settings.Current().ImageInput != auto {
+	if _, err := settings.Save(request, apply); !errors.Is(err, diagnostic.ErrInvalid) || store.records[settings.activeCredentialAccount()] != before || settings.Current().ImageInput != auto {
 		t.Fatal("invalid policy altered persisted settings")
 	}
 	if !strings.Contains(before, "private-policy-key") {

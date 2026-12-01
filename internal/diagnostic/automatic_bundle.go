@@ -155,7 +155,7 @@ func validateAutomaticInvestigation(dir string, report Report, state AutomaticIn
 		}
 	}
 	switch state.ReasonCode {
-	case "", "player_missing", "case_limit", "media_partial", "model_unconfigured", "model_failed", "model_changed", "evidence_changed", "canceled", "interrupted", "no_anomalies", "worker_limit":
+	case "", "player_missing", "case_limit", "media_partial", "model_unconfigured", "model_manual_only", "model_failed", "model_changed", "evidence_changed", "canceled", "interrupted", "no_anomalies", "worker_limit":
 	default:
 		return invalid()
 	}

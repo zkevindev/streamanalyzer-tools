@@ -357,6 +357,7 @@ const modelProviderLabels = {
     deepseek: 'DeepSeek',
     anthropic: 'Anthropic',
     gemini: 'Google Gemini',
+    acp: '本地 Agent（ACP）',
 };
 const node = (id) => document.getElementById(id);
 const severityLabels = { error: '错误', warn: '警告', info: '提示' };
@@ -397,7 +398,7 @@ let currentReport;
 let currentComparison = null;
 const investigationStates = { queued: '等待补查', running: '补查中', complete: '补查完成', partial: '保留部分结果', failed: '补查失败', canceled: '补查已停止' };
 const investigationMediaStates = { ready: '片段与截图已提取', partial: '媒体产物部分可用', unavailable: '媒体产物不可用', failed: '媒体提取失败' };
-const investigationModelStates = { not_requested: '未单独解读 · 见整体汇总', pending: '正在结合时序证据生成建议…', complete: '已生成建议', unconfigured: '尚未配置大模型，可在模型设置中配置后生成建议。', failed: '模型建议生成失败，可重试。', changed: '模型配置已变化，可使用当前模型重新生成建议。' };
+const investigationModelStates = { not_requested: '未单独解读 · 见整体汇总', manual_only: '可在整份报告中手动解读。', pending: '正在结合时序证据生成建议…', complete: '已生成建议', unconfigured: '尚未配置大模型，可在模型设置中配置后生成建议。', failed: '模型建议生成失败，可重试。', changed: '模型配置已变化，可使用当前模型重新生成建议。' };
 const investigationAlignments = { receiver_rtp_estimate: '接收端 RTP 时钟与播放器媒体时间估算', media_clock: '播放器媒体时间对齐', player_clock: '播放器媒体时间对齐', player_clock_estimate: '根据播放器媒体时间估算', arrival_estimate: '按接收时序估算', independent_capture: '独立采样连接参考', independent_capture_reference: '独立连接采样参考' };
 
 function playerSnapshotBody(recording) {
@@ -1645,9 +1646,10 @@ function renderModelInputEvidence(item) {
 function renderInvestigationModel(item) {
     const block = element('section', '', 'stall-model');
     const vision = item.explanation?.input_evidence?.mode === 'vision';
+    const localAgent = currentModel?.provider === 'acp';
     block.append(element('h5', vision ? '模型建议（截图与时序证据）' : item.media?.rtsp ? '模型建议（时序与重建证据）' : '模型建议（时序证据）'));
     if (item.explanation) block.append(renderModelInputEvidence(item));
-    else if (item.model_state === 'not_requested') { const note = element('p', '未单独解读 · ', 'timing-note muted'); const link = element('a', '见整体汇总'); link.href = '#report-model-heading'; note.append(link); block.append(note); }
+    else if (localAgent || item.model_state === 'not_requested') { const note = element('p', localAgent ? '本地 Agent 用于整份报告。' : '未单独解读 · ', 'timing-note muted'); const link = element('a', '见整体汇总'); link.href = '#report-model-heading'; note.append(link); block.append(note); }
     else block.append(element('p', currentModel?.image_input === 'text' ? '当前补查设为仅文本，截图供人工对照。' : '当前补查将按模型设置使用可用截图与时序；图片不支持时回退文本，实际输入以解读记录为准。', 'timing-note muted'));
     if (item.explanation) {
         block.append(element('p', `解读来源 ${modelLabel(item.explanation)}`, 'model-source muted'), element('p', item.explanation.summary));
@@ -1665,9 +1667,9 @@ function renderInvestigationModel(item) {
             list.append(row);
         }
         if (list.childElementCount) block.append(list);
-    } else if (item.model_state !== 'not_requested') block.append(element('p', investigationModelStates[item.model_state] || '等待模型建议。', 'timing-note muted'));
+    } else if (!localAgent && item.model_state !== 'not_requested') block.append(element('p', investigationModelStates[item.model_state] || '等待模型建议。', 'timing-note muted'));
     if (item.model_error) block.append(element('p', item.model_error, 'timing-note muted'));
-    if (item.status !== 'queued' && item.status !== 'running') {
+    if (!localAgent && item.status !== 'queued' && item.status !== 'running') {
         const button = element('button', item.model_state === 'not_requested' ? '单独解读本次异常' : !item.assessment ? '生成排查与模型建议' : item.explanation ? '用当前模型重新生成建议' : '生成模型建议', 'secondary');
         button.type = 'button';
         button.dataset.stallExplain = item.id;
@@ -1797,7 +1799,10 @@ function renderAutomaticInvestigation(report) {
         ['播放器记录', automatic.player_revision > 0 ? `修订 #${automatic.player_revision}` : '未完成'],
         ['整体汇总状态', automaticSummaryLabels[automatic.model_state] || '尚未记录'],
     ]) { const row = element('div', ''); row.append(element('dt', label), element('dd', value)); metrics.append(row); }
-    block.append(metrics, element('p', '按采样内重合时长优先选择，跳过与已选区间重合的候选，最多提取 3 个案例；原始观测区间保持不变。候选数与选择数不是新的卡顿次数，单次案例只提取证据，模型统一汇总一次。', 'timing-note muted'));
+    const selectionNote = '按采样内重合时长优先选择，跳过与已选区间重合的候选，最多提取 3 个案例。候选数与选择数不计为新卡顿。';
+    const summaryNote = automatic.reason_code === 'model_manual_only' || currentModel?.provider === 'acp'
+        ? '补查结束后，可使用本地 Agent 手动解读整份报告。' : '单次案例只提取证据，模型统一汇总一次。';
+    block.append(metrics, element('p', selectionNote + summaryNote, 'timing-note muted'));
     if (planned && automatic.candidate_count === 0) block.append(element('p', '未选出可补查的同期异常；整体汇总仍可使用本次报告指标与规则证据。', 'timing-note muted'));
     if (selected.length) {
         const elapsed = report.manifest?.observation?.elapsed_ms ?? 0;
@@ -1854,11 +1859,13 @@ function renderStallInvestigations(report) {
     const selected = intervalSelection(kind).get(currentID) || 1;
     const container = node('stall-investigation-results');
     const old = new Map(Array.from(container.children).map((card) => [card.dataset.investigation, card]));
+    const modelScope = currentModel?.provider === 'acp' ? 'report' : '';
     container.replaceChildren(...items.map((item) => {
         const previous = old.get(item.id);
-        const card = previous?.dataset.signature === JSON.stringify(item) ? previous : renderInvestigation(item);
+        const card = previous?.dataset.modelScope === modelScope && previous.dataset.signature === JSON.stringify(item) ? previous : renderInvestigation(item);
+        card.dataset.modelScope = modelScope;
         const isSelected = investigationIntervalKind(item) === kind && item.stall_index === selected;
-        if (!previous || previous.dataset.signature !== card.dataset.signature) card.open = previous?.open ?? isSelected;
+        if (card !== previous) card.open = previous?.open ?? isSelected;
         card.classList.toggle('selected', isSelected);
         const explain = card.querySelector('[data-stall-explain]');
         if (explain) explain.disabled = automaticWorkflowActive() || pendingStallExplanations.has(`${currentID}/${item.id}`);
@@ -2349,12 +2356,19 @@ function renderModelStatus() {
     const cached = result && currentModel &&
         (result.provider || 'openai-compatible') === currentModel.provider &&
         (!currentModel.model || result.model === currentModel.model) && result.report_input_evidence?.requested_mode === (currentModel.image_input || 'auto');
-    button.hidden = !currentModel || (Boolean(cached) && !desktop);
-    button.textContent = result ? '用当前模型重新解读' : '生成解读';
-    if (automaticWorkflowActive()) { button.disabled = true; button.dataset.automaticDisabled = 'true'; node('model-status').textContent = currentModel ? '自动流程将统一生成整体汇总；也可停止自动流程后手动解读。' : '自动流程正在提取证据；未配置模型时会保留结果，可稍后生成整体汇总。'; return; }
+    const localAgent = currentModel?.provider === 'acp';
+    button.hidden = !currentModel || (!desktop && (localAgent || Boolean(cached)));
+    button.textContent = localAgent ? (result ? '用本地 Agent 重新解读' : '用本地 Agent 解读') : (result ? '用当前模型重新解读' : '生成解读');
+    if (automaticWorkflowActive()) {
+        button.disabled = true;
+        button.dataset.automaticDisabled = 'true';
+        node('model-status').textContent = localAgent ? '自动补查正在提取证据，结束后可手动解读。' : currentModel
+            ? '自动流程将统一生成整体汇总；也可停止自动流程后手动解读。' : '自动流程正在提取证据；未配置模型时会保留结果，可稍后生成整体汇总。';
+        return;
+    }
     if (button.dataset.automaticDisabled) { delete button.dataset.automaticDisabled; button.disabled = false; }
     if (button.disabled) return;
-    node('model-status').textContent = currentModel
+    node('model-status').textContent = localAgent ? (desktop ? `当前 Agent ${currentModel.model}。点击后解读整份报告。` : '在桌面端打开此报告，即可使用本地 Agent 手动解读。') : currentModel
         ? (button.hidden ? '' : `当前模型 ${modelLabel(currentModel)}。${currentModel.image_input === 'text' ? '汇总与补查仅发送时序文本。' : '汇总按关键异常选择最多 3 张截图与时序；图片不支持时回退文本。'}`)
         : '模型服务尚未配置。';
 }
@@ -2363,13 +2377,27 @@ async function refreshModelConfiguration() {
     const request = ++modelConfigRequest;
     const config = await api('/config', { cache: 'no-store' });
     if (request !== modelConfigRequest) return;
+    const previousProvider = currentModel?.provider;
     currentModel = config.model_configured
         ? { provider: config.model_provider || 'openai-compatible', model: config.model_name || '', image_input: config.model_image_input === 'text' ? 'text' : 'auto' }
         : null;
     if (Number.isSafeInteger(config.capture_limit_bytes) && config.capture_limit_bytes > 0) {
-        node('capture-duration-hint').textContent = `采样 1–300 秒 · 单次原始流上限 ${bytes(config.capture_limit_bytes)} · 达到上限保留可复盘前缀`;
+        const limitMiB = config.capture_limit_bytes / (1024 * 1024);
+        const limit = Number.isInteger(limitMiB) ? `${limitMiB} MiB` : bytes(config.capture_limit_bytes);
+        node('capture-duration-hint').textContent = `采样 1–300 秒 · 单次原始流上限 ${limit}`;
     }
-    if (!node('report').hidden) renderModelStatus();
+    const localAgent = currentModel?.provider === 'acp';
+    node('auto-investigate-label').textContent = localAgent ? '采样后自动补查' : '采样后自动补查并汇总';
+    node('auto-investigate-hint').textContent = localAgent
+        ? '启用播放器分析后，最多自动补查 3 个同期关键异常。补查完成后，可用本地 Agent 手动解读。'
+        : '启用播放器分析后，自动补查最多 3 个同期关键异常，再按模型设置生成一次整体汇总；也可关闭后手动补查。';
+    if (!node('report').hidden) {
+        renderModelStatus();
+        if (currentReport && (localAgent !== (previousProvider === 'acp'))) {
+            renderStallInvestigations(currentReport);
+            renderAutomaticInvestigation(currentReport);
+        }
+    }
 }
 
 function reportImageReferenceItem(reference, audit) {
@@ -3008,14 +3036,39 @@ window.addEventListener('pagehide', () => {
         sendClosingRecording(player, player.finalRecording);
     }
 });
+
+function explainWithLocalAgent(runId, refresh) {
+    const requestId = crypto.getRandomValues(new Uint32Array(1))[0] + 1;
+    return new Promise((resolve, reject) => {
+        function settle(event) {
+            const data = event.data;
+            if (event.source !== window.parent || data?.kind !== 'acp-explain-result' || data.requestId !== requestId) return;
+            clearTimeout(timeout);
+            window.removeEventListener('message', settle);
+            if (data.error) reject(new Error(data.error));
+            else resolve(data.result);
+        }
+        const timeout = setTimeout(() => {
+            window.removeEventListener('message', settle);
+            reject(new Error('本地 Agent 解读超时，请重试'));
+        }, 150_000);
+        window.addEventListener('message', settle);
+        window.parent.postMessage({ kind: 'acp-explain', requestId, runId, refresh }, '*');
+    });
+}
+
 node('explain').addEventListener('click', async () => {
     const id = currentID;
     const button = node('explain');
-    const refresh = desktop && currentExplanation ? '?refresh=1' : '';
+    if (!id || !currentModel || button.disabled) return;
+    const refresh = desktop && Boolean(currentExplanation);
+    const localAgent = currentModel.provider === 'acp';
+    if (localAgent && !desktop) return;
     button.disabled = true;
     node('model-status').textContent = `正在使用 ${modelLabel(currentModel)} 生成解读…`;
     try {
-        const result = await api(runPath(id) + '/explain' + refresh, { method: 'POST' });
+        const result = localAgent ? await explainWithLocalAgent(id, refresh)
+            : await api(runPath(id) + '/explain' + (refresh ? '?refresh=1' : ''), { method: 'POST' });
         button.disabled = false;
         if (id === currentID) renderExplanation(result);
     } catch (err) {

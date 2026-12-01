@@ -27,6 +27,7 @@
       --radius-sm: 8px;
       --shadow-md: 0 12px 32px -8px #c4cee0, 0 2px 6px -2px rgb(17 20 24 / .06);
       --ring: 0 0 0 3px rgb(37 79 212 / .16);
+      --selection: #e6edff;
       --ease: cubic-bezier(0.2, 0, 0, 1);
       --dur-fast: 140ms;
     }
@@ -48,6 +49,7 @@
       --error: #fb7185;
       --shadow-md: 0 12px 32px -8px rgb(0 0 0 / .55), 0 2px 6px -2px rgb(0 0 0 / .35);
       --ring: 0 0 0 3px rgb(139 169 255 / .27);
+      --selection: rgb(139 169 255 / .16);
     }
     * { box-sizing: border-box; }
     html, body, iframe { width: 100%; height: 100%; margin: 0; border: 0; }
@@ -71,24 +73,103 @@
     .settings-header h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.015em; line-height: 1.3; }
     fieldset { display: grid; gap: 12px; min-inline-size: 0; margin: 0; padding: 20px; border: 0; }
     .field label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 500; color: var(--text-secondary); }
-    .field input, .field select {
+    .field input, .field select, .field textarea {
       width: 100%; min-width: 0; min-height: 36px; padding: 6px 12px;
       border: 1px solid var(--border-strong); border-radius: var(--radius-sm); color: var(--ink);
       background: var(--surface); font: inherit; font-size: 14px;
       transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
     }
-    .field input:focus, .field select:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
-    #settings-endpoint, #settings-model, #settings-key { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+    .field input:focus, .field select:focus, .field textarea:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
+    #settings-form select {
+      -webkit-appearance: none; appearance: none; padding-inline-end: 30px;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 10' fill='none'%3E%3Cpath d='m2 3 4 4 4-4' stroke='%238190aa' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+      background-position: right 10px center; background-repeat: no-repeat; background-size: 12px 10px;
+    }
+    .field textarea { display: block; resize: vertical; }
+    #settings-dialog { width: min(900px, calc(100% - 48px)); overflow: hidden; }
+    #settings-form { display: flex; flex-direction: column; max-height: calc(100vh - 36px); }
+    #settings-form > .settings-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 22px; background: var(--surface); }
+    #settings-form h1 { font-size: 22px; font-weight: 680; }
+    #dismiss-settings { display: grid; min-height: 32px; width: 32px; place-items: center; padding: 0; border-color: transparent; background: transparent; }
+    #dismiss-settings:hover { background: var(--surface-hover); }
+    #dismiss-settings svg { width: 17px; height: 17px; }
+    #settings-fields { grid-template-columns: 232px minmax(0, 1fr); min-height: 0; gap: 0; padding: 0; overflow: auto; overscroll-behavior: contain; }
+    .profile-settings { min-width: 0; padding: 20px 14px; border-right: 1px solid var(--border); background: var(--surface-inset); }
+    .profile-heading, .editor-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    .profile-heading { margin: 0 4px 12px; }
+    .profile-heading h2, .editor-heading h2 { margin: 0; font-size: 14px; font-weight: 650; }
+    .profile-heading button, .editor-heading button { min-height: 30px; padding: 3px 10px; }
+    #settings-profile-list { padding: 0; margin: 0; list-style: none; }
+    #settings-profile-list li + li { margin-top: 4px; }
+    .profile-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; width: 100%; min-height: 53px; gap: 8px; padding: 8px 10px; text-align: left; border-color: transparent; border-radius: var(--radius-sm); background: transparent; color: var(--ink); }
+    .profile-entry:hover { border-color: transparent; background: var(--surface-hover); }
+    .profile-entry[aria-pressed="true"], .profile-entry[aria-pressed="true"]:hover, .profile-draft { border-color: transparent; background: var(--selection); }
+    .profile-entry-name, .profile-entry-detail { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .profile-entry-name { font-size: 14px; font-weight: 620; }
+    .profile-entry-detail { color: var(--muted); font-size: 12px; font-weight: 400; }
+    .profile-current { color: var(--accent); font-size: 11px; white-space: nowrap; }
+    #settings-profiles { display: none; }
+    .settings-editor { min-width: 0; padding: 22px 26px 24px; }
+    .profile-selector { display: flex; align-items: center; gap: 8px; }
+    .profile-selector select, .profile-selector input { flex: 1; }
+    .profile-selector button { flex: none; }
+    .profile-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .profile-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    #saved-profile-actions { padding: 8px 4px 0; }
+    #saved-profile-actions button { min-height: 30px; padding: 3px 8px; }
+    #delete-profile { color: var(--muted); border-color: transparent; background: transparent; }
+    #delete-profile:hover { color: var(--error); background: var(--surface-hover); }
+    .settings-section { display: grid; gap: 14px; border-top: 1px solid var(--border); padding-top: 18px; margin-top: 18px; }
+    .settings-field-row { display: grid; grid-template-columns: minmax(82px, 25%) minmax(0, 1fr); align-items: start; gap: 8px 12px; }
+    .settings-field-row > label { padding-top: 7px; margin: 0; }
+    .settings-field-row select { grid-column: 2; }
+    .settings-field-row .hint { grid-column: 2; margin: -3px 0 0; }
+    #agent-custom-options > summary { width: fit-content; color: var(--text-secondary); cursor: pointer; font-size: 13px; font-weight: 600; }
+    #agent-custom-options[open] > summary { margin-bottom: 12px; }
+    .agent-command-fields { display: grid; gap: 12px; border-left: 2px solid var(--border); padding-left: 12px; }
+    .agent-discovery-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+    .agent-discovery-feedback .hint { margin: 0; }
+    #choose-agent-empty { min-height: 28px; padding: 2px 8px; }
+    .settings-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    #active-profile { overflow-wrap: anywhere; }
+    #settings-endpoint, #settings-model, #settings-key, #settings-acp-command, #settings-acp-args { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
     .hint { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
     .clear-key { display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: 13px; color: var(--ink); }
     .clear-key input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
     .settings-status { margin: 0 20px 12px; min-height: 20px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
     .settings-status.error { color: var(--error); }
+    .settings-confirmation { margin: 0 20px 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-inset); }
+    .settings-confirmation p { margin: 0; overflow-wrap: anywhere; }
     .settings-actions {
       display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding: 12px 20px;
       border-top: 1px solid var(--border); background: var(--surface-inset);
     }
-    #test-settings { margin-right: auto; }
+    #settings-form > .settings-actions { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; column-gap: 9px; padding: 13px 20px; background: var(--surface); }
+    #settings-status { margin: 0; min-height: 0; line-height: 1.45; }
+    #settings-status[data-success="true"]::before { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: #2d9960; content: ''; vertical-align: 1px; }
+    @media (max-width: 645px) {
+      #settings-dialog { width: calc(100% - 24px); }
+      #settings-form { max-height: calc(100vh - 30px); }
+      #settings-form > .settings-header { padding: 11px 16px; }
+      #settings-form h1 { font-size: 19px; }
+      #settings-fields { grid-template-columns: minmax(0, 1fr); }
+      .profile-settings { padding: 13px 16px; border-right: 0; border-bottom: 1px solid var(--border); }
+      .profile-heading { margin: 0 0 8px; }
+      #settings-profile-list { display: none; }
+      #settings-profiles { display: block; }
+      #saved-profile-actions { padding: 0; }
+      .settings-editor { padding: 16px; }
+      .profile-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 12px; }
+      #settings-form > .settings-actions { grid-template-columns: auto 1fr auto; padding: 11px 14px; }
+      #settings-status { grid-column: 1 / -1; grid-row: 1; }
+      #settings-status:empty { display: none; }
+      #close-settings { justify-self: end; }
+    }
+    @media (max-width: 355px) {
+      .profile-fields { grid-template-columns: minmax(0, 1fr); }
+      #settings-form > .settings-actions { column-gap: 5px; padding-inline: 10px; }
+      #settings-form > .settings-actions button { padding-inline: 10px; }
+    }
     button {
       min-height: 36px; padding: 6px 14px; border: 1px solid var(--primary); border-radius: var(--radius-sm);
       background: var(--primary); color: #ffffff; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
@@ -154,47 +235,114 @@
   <div id="settings-backdrop" hidden></div>
   <dialog id="settings-dialog" aria-modal="true" aria-labelledby="settings-title">
     <form id="settings-form" autocomplete="off">
-      <header class="settings-header"><h1 id="settings-title">模型设置</h1></header>
+      <header class="settings-header">
+        <h1 id="settings-title">模型设置</h1>
+        <button type="button" class="secondary" id="dismiss-settings" aria-label="关闭模型设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
       <fieldset id="settings-fields" disabled>
-        <div class="field">
-          <label for="settings-provider">厂商</label>
-          <select id="settings-provider" required>
-            <option value="">请选择厂商</option>
-            <option value="deepseek">DeepSeek</option>
-            <option value="anthropic">Anthropic Claude</option>
-            <option value="gemini">Google Gemini</option>
-            <option value="openai-compatible">OpenAI 兼容接口</option>
-          </select>
+        <div class="profile-settings" id="profile-settings" hidden>
+          <div class="profile-heading">
+            <h2 id="settings-profile-heading">配置</h2>
+            <button type="button" id="new-profile" class="secondary" aria-label="新建配置">新建</button>
+          </div>
+          <ul id="settings-profile-list" aria-labelledby="settings-profile-heading"></ul>
+          <div class="field"><select id="settings-profiles" aria-label="配置" aria-describedby="active-profile"></select></div>
+          <p class="settings-visually-hidden" id="active-profile" role="status"></p>
+          <div class="profile-actions" id="saved-profile-actions" hidden>
+            <button type="button" id="activate-profile" class="secondary">设为当前</button>
+            <button type="button" id="delete-profile" class="secondary">删除配置</button>
+          </div>
         </div>
-        <div class="field">
-          <label for="settings-endpoint">Base URL</label>
-          <input id="settings-endpoint" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="endpoint-hint">
-          <p class="hint" id="endpoint-hint"></p>
-        </div>
-        <div class="field">
-          <label for="settings-model">模型名</label>
-          <input id="settings-model" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required>
-        </div>
-        <div class="field">
-          <label for="settings-image-input">截图输入（汇总与补查）</label>
-          <select id="settings-image-input" aria-describedby="image-input-hint">
-            <option value="auto">自动图文，不支持图片时回退文本</option>
-            <option value="text">仅文本</option>
-          </select>
-          <p class="hint" id="image-input-hint">自动图文会向所选模型发送异常截图与时序；整份汇总最多选取 3 张截图。测试连接只验证文本请求，图片能力在实际解读时确认。</p>
-        </div>
-        <div class="field">
-          <label for="settings-key">API Key</label>
-          <input id="settings-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="key-hint">
-          <p class="hint" id="key-hint">API Key 保存在系统凭据库。</p>
-          <label id="clear-key-option" class="clear-key" for="clear-key" hidden>
-            <input id="clear-key" type="checkbox"> 清除已配置的 API Key
-          </label>
+        <div class="settings-editor">
+          <div class="profile-fields">
+            <div class="field" id="profile-name-field" hidden>
+              <label for="settings-profile-name">配置名称</label>
+              <input id="settings-profile-name" type="text" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="settings-provider">服务类型</label>
+              <select id="settings-provider" required>
+                <option value="">请选择服务类型</option>
+                <option value="deepseek">DeepSeek</option>
+                <option value="anthropic">Anthropic Claude</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="openai-compatible">OpenAI 兼容接口</option>
+                <option value="acp">本地 Agent（ACP）</option>
+              </select>
+            </div>
+          </div>
+          <section class="settings-section" id="settings-api-fields" aria-label="API 连接">
+            <div class="field" id="settings-endpoint-field">
+              <label for="settings-endpoint">Base URL</label>
+              <input id="settings-endpoint" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="endpoint-hint">
+              <p class="hint" id="endpoint-hint"></p>
+            </div>
+            <div class="field" id="settings-model-field">
+              <label for="settings-model">模型名</label>
+              <input id="settings-model" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+            </div>
+            <div class="field" id="settings-key-field">
+              <label for="settings-key">API Key</label>
+              <input id="settings-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="key-hint">
+              <p class="hint" id="key-hint">API Key 保存在系统凭据库。</p>
+              <label id="clear-key-option" class="clear-key" for="clear-key" hidden>
+                <input id="clear-key" type="checkbox"> 清除已配置的 API Key
+              </label>
+            </div>
+          </section>
+          <section class="settings-section" id="settings-acp-command-field" aria-labelledby="local-agent-heading" hidden>
+            <div class="editor-heading">
+              <h2 id="local-agent-heading">本机 Agent</h2>
+              <button type="button" id="detect-agents" class="secondary">重新检测</button>
+            </div>
+            <div class="field" id="detected-agents-field" hidden>
+              <select id="detected-agents" aria-labelledby="local-agent-heading" aria-describedby="agent-discovery-status"></select>
+            </div>
+            <div class="agent-discovery-feedback">
+              <p class="hint" id="agent-discovery-status" role="status"></p>
+              <button type="button" id="choose-agent-empty" class="secondary" hidden>选取启动程序…</button>
+            </div>
+            <details id="agent-custom-options">
+              <summary>自定义启动程序</summary>
+              <div class="agent-command-fields">
+                <div class="field">
+                  <label for="settings-acp-command">启动程序</label>
+                  <div class="profile-selector">
+                    <input id="settings-acp-command" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="acp-command-hint" placeholder="/opt/homebrew/bin/codex-acp" disabled>
+                    <button type="button" id="choose-agent-file" class="secondary">选取文件…</button>
+                  </div>
+                  <p class="hint" id="acp-command-hint">也可以粘贴启动程序的完整路径。</p>
+                </div>
+                <div class="field" id="settings-acp-args-field">
+                  <label for="settings-acp-args">启动参数</label>
+                  <textarea id="settings-acp-args" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="acp-args-hint" disabled></textarea>
+                  <p class="hint" id="acp-args-hint">每行一个参数。认证沿用 Agent 的本机登录。</p>
+                </div>
+              </div>
+            </details>
+          </section>
+          <div class="settings-section field settings-field-row" id="settings-input-field">
+            <label id="image-input-label" for="settings-image-input">截图输入</label>
+            <select id="settings-image-input" aria-describedby="image-input-hint">
+              <option value="auto">自动图文</option>
+              <option value="text">仅文本</option>
+            </select>
+            <p class="hint" id="image-input-hint"></p>
+          </div>
         </div>
       </fieldset>
-      <p id="settings-status" class="settings-status" role="status"></p>
+      <div id="settings-confirmation" class="settings-confirmation" hidden>
+        <p id="settings-confirmation-message" role="status"></p>
+        <div class="profile-actions">
+          <button type="button" id="cancel-confirm-settings" class="secondary" aria-describedby="settings-confirmation-message">返回编辑</button>
+          <button type="button" id="confirm-settings" aria-describedby="settings-confirmation-message">确认</button>
+        </div>
+      </div>
       <footer class="settings-actions">
         <button id="test-settings" type="button" class="secondary" disabled>测试连接</button>
+        <p id="settings-status" class="settings-status" role="status"></p>
         <button id="close-settings" type="button" class="secondary">取消</button>
         <button id="save-settings" type="submit" disabled>保存并生效</button>
       </footer>
@@ -215,23 +363,51 @@
     const settingsToken = document.querySelector('meta[name="settings-token"]').content;
     const dialog = el('settings-dialog');
     const form = el('settings-form');
+    const profileSelect = el('settings-profiles');
+    const profileList = el('settings-profile-list');
+    const profileName = el('settings-profile-name');
+    const newProfileButton = el('new-profile');
+    const activateButton = el('activate-profile');
+    const deleteButton = el('delete-profile');
+    const confirmationPanel = el('settings-confirmation');
+    const confirmButton = el('confirm-settings');
+    const cancelConfirmButton = el('cancel-confirm-settings');
     const provider = el('settings-provider');
     const endpoint = el('settings-endpoint');
     const model = el('settings-model');
     const key = el('settings-key');
+    const agentCommand = el('settings-acp-command');
+    const agentArgs = el('settings-acp-args');
+    const customAgentOptions = el('agent-custom-options');
+    const chooseAgentFile = el('choose-agent-file');
+    const chooseAgentEmpty = el('choose-agent-empty');
+    const discoveryStatus = el('agent-discovery-status');
+    const detectAgentsButton = el('detect-agents');
+    const agentSelect = el('detected-agents');
+    const detectedAgentsField = el('detected-agents-field');
     const imageInput = el('settings-image-input');
     const clearKey = el('clear-key');
     const testButton = el('test-settings');
     const closeButton = el('close-settings');
+    const dismissButton = el('dismiss-settings');
     const saveButton = el('save-settings');
     const nativeDialog = typeof dialog.showModal === 'function';
+    const acpProvider = 'acp';
     const defaults = {
       deepseek: { url: 'https://api.deepseek.com', model: 'deepseek-flash' },
       anthropic: { url: 'https://api.anthropic.com/v1' },
       gemini: { url: 'https://generativelanguage.googleapis.com/v1beta' },
     };
-    let currentSettings = {};
+    const providerLabels = { deepseek: 'DeepSeek', anthropic: 'Anthropic Claude', gemini: 'Google Gemini', 'openai-compatible': 'OpenAI 兼容接口', acp: '本地 Agent' };
+    let settingsView = {};
+    let selectedProfile = {};
+    let creatingProfile = false;
+    let pendingConfirmation;
     let loadingSettings;
+    let detectingAgents;
+    let choosingAgentFile;
+    let agentCandidates = [];
+    let missingAgentAdapters = [];
     let testingSettings;
     let testResultVisible = false;
     let savingSettings = false;
@@ -267,10 +443,11 @@
     home.addEventListener('click', () => navigateWorkbench('/'));
     updateNavigation(lastWorkbenchPath);
 
-    function setStatus(text, error = false) {
+    function setStatus(text, error = false, success = false) {
       const status = el('settings-status');
       status.textContent = text;
       status.classList.toggle('error', error);
+      status.dataset.success = success;
     }
 
     function setFieldsDisabled(disabled) {
@@ -285,11 +462,25 @@
 
     function updateFieldHints() {
       const vendor = provider.value;
+      const localAgent = vendor === acpProvider;
       const preset = defaults[vendor];
       const compatible = vendor === 'openai-compatible';
-      const canKeepKey = currentSettings.has_api_key && vendor === currentSettings.provider &&
-        resolvedURL(vendor, endpoint.value) === resolvedURL(vendor, currentSettings.base_url || '');
+      const canKeepKey = selectedProfile.has_api_key && vendor === selectedProfile.provider &&
+        resolvedURL(vendor, endpoint.value) === resolvedURL(vendor, selectedProfile.base_url || '');
 
+      for (const id of ['settings-endpoint-field', 'settings-model-field', 'settings-key-field']) el(id).hidden = localAgent;
+      el('settings-api-fields').hidden = !vendor || localAgent;
+      el('settings-acp-command-field').hidden = !localAgent;
+      el('settings-input-field').hidden = !vendor;
+      agentCommand.disabled = !localAgent;
+      agentArgs.disabled = !localAgent;
+      profileName.placeholder = selectedProfile.name || (localAgent ? '留空使用程序名' : '留空使用模型名');
+      el('image-input-hint').textContent = localAgent
+        ? '手动解读报告时最多附带 3 张截图。图片能力由连接测试确认。'
+        : '自动图文最多附带 3 张异常截图。图片能力在实际解读时确认。';
+
+      endpoint.disabled = !vendor || localAgent;
+      model.disabled = !vendor || localAgent;
       endpoint.required = compatible;
       endpoint.placeholder = preset?.url || 'https://gateway.example.com/v1';
       model.placeholder = preset?.model || '厂商提供的模型名';
@@ -300,11 +491,11 @@
       const clearOption = el('clear-key-option');
       clearOption.hidden = !compatible || !canKeepKey;
       if (clearOption.hidden) clearKey.checked = false;
-      key.disabled = clearKey.checked;
-      key.required = Boolean(vendor && !compatible && !canKeepKey);
-      key.placeholder = canKeepKey ? '留空沿用当前密钥' : '';
+      key.disabled = localAgent || clearKey.checked;
+      key.required = Boolean(vendor && !localAgent && !compatible && !canKeepKey);
+      key.placeholder = canKeepKey ? '留空沿用此配置的密钥' : '';
       el('key-hint').textContent = canKeepKey
-        ? '当前密钥已配置。填写新密钥可替换。'
+        ? '此配置已设置密钥。填写新密钥可替换。'
         : compatible
           ? '兼容服务无需鉴权时可留空。'
           : 'API Key 保存在系统凭据库。';
@@ -321,16 +512,140 @@
       return result;
     }
 
-    function postSettings(path, signal) {
+    function sendSettings(path, method, body, signal) {
       return settingsRequest(path, {
-        method: 'POST',
+        method,
         signal,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: provider.value, base_url: endpoint.value.trim(), model: model.value.trim(),
-          api_key: key.value.trim(), clear_api_key: clearKey.checked, image_input: imageInput.value,
-        }),
+        body: JSON.stringify(body),
       });
+    }
+
+    function readDraft() {
+      const draft = { provider: provider.value, image_input: imageInput.value };
+      if (draft.provider === acpProvider) {
+        draft.acp_command = agentCommand.value.trim();
+        draft.acp_args = agentArgs.value;
+      } else {
+        draft.base_url = endpoint.value.trim();
+        draft.model = model.value.trim();
+        draft.api_key = key.value.trim();
+        draft.clear_api_key = clearKey.checked;
+      }
+      if (Array.isArray(settingsView.profiles)) {
+        draft.profile_id = selectedProfile.id || '';
+        draft.profile_name = profileName.value.trim();
+        draft.new_profile = creatingProfile;
+      }
+      return draft;
+    }
+
+    function hasDraftChanges() {
+      const name = profileName.value.trim();
+      if ((name && name !== selectedProfile.name) || provider.value !== (selectedProfile.provider || '') ||
+          imageInput.value !== (selectedProfile.image_input || 'auto')) return true;
+      if (provider.value === acpProvider) {
+        return agentCommand.value.trim() !== (selectedProfile.acp_command || '') || agentArgs.value !== (selectedProfile.acp_args || '');
+      }
+      return Boolean(key.value.trim() || clearKey.checked || model.value.trim() !== (selectedProfile.model || '') ||
+        resolvedURL(provider.value, endpoint.value) !== resolvedURL(selectedProfile.provider, selectedProfile.base_url || ''));
+    }
+
+    function clearAgentChoices() {
+      detectingAgents?.abort();
+      detectingAgents = undefined;
+      agentCandidates = [];
+      missingAgentAdapters = [];
+      agentSelect.replaceChildren();
+      detectedAgentsField.hidden = true;
+      chooseAgentEmpty.hidden = true;
+      discoveryStatus.textContent = '';
+      detectAgentsButton.disabled = false;
+      detectAgentsButton.textContent = '重新检测';
+    }
+
+    function renderProfileSelector() {
+      const profiles = settingsView.profiles;
+      const supported = Array.isArray(profiles);
+      el('profile-settings').hidden = !supported;
+      el('profile-name-field').hidden = !supported;
+      if (!supported) return;
+
+      const active = profiles.find((profile) => profile.id === settingsView.active_profile_id);
+      const activeLabel = active ? `当前使用 ${active.name}` : settingsView.model
+        ? `当前使用环境变量中的 ${settingsView.model}` : '当前未配置模型';
+      el('active-profile').textContent = activeLabel;
+      const options = profiles.map((profile) => new Option(
+        profile.id === active?.id ? `${profile.name}（当前）` : profile.name, profile.id,
+      ));
+      if (!selectedProfile.id) options.unshift(new Option(creatingProfile ? '新配置' : '环境变量配置', ''));
+      profileSelect.replaceChildren(...options);
+      profileSelect.value = selectedProfile.id || '';
+      const savedRows = profiles.map((profile) => {
+        const item = document.createElement('li');
+        const button = document.createElement('button');
+        const text = document.createElement('span');
+        const name = document.createElement('span');
+        const detail = document.createElement('span');
+        button.type = 'button';
+        button.className = 'profile-entry';
+        button.dataset.profileId = profile.id;
+        button.setAttribute('aria-pressed', String(profile.id === selectedProfile.id));
+        name.className = 'profile-entry-name';
+        name.textContent = profile.name;
+        name.title = profile.name;
+        detail.className = 'profile-entry-detail';
+        detail.textContent = [providerLabels[profile.provider], profile.model].filter(Boolean).join(' · ');
+        detail.title = detail.textContent;
+        text.append(name, detail);
+        button.append(text);
+        if (profile.id === active?.id) {
+          const marker = document.createElement('span');
+          marker.className = 'profile-current';
+          marker.textContent = '当前';
+          button.append(marker);
+        }
+        item.append(button);
+        return item;
+      });
+      if (!selectedProfile.id) {
+        const item = document.createElement('li');
+        const draft = document.createElement('span');
+        draft.className = 'profile-entry profile-draft';
+        draft.textContent = creatingProfile ? '新配置' : '环境变量配置';
+        item.append(draft);
+        savedRows.unshift(item);
+      }
+      profileList.replaceChildren(...savedRows);
+      newProfileButton.disabled = creatingProfile;
+      el('saved-profile-actions').hidden = !selectedProfile.id;
+      activateButton.hidden = selectedProfile.id === active?.id;
+    }
+
+    function showProfile(profile, create = false) {
+      selectedProfile = profile;
+      creatingProfile = create;
+      profileName.value = profile.name || '';
+      provider.value = profile.provider || '';
+      endpoint.value = profile.base_url || '';
+      model.value = profile.model || '';
+      agentCommand.value = profile.acp_command || '';
+      agentArgs.value = profile.acp_args || '';
+      imageInput.value = profile.image_input === 'text' ? 'text' : 'auto';
+      key.value = '';
+      clearKey.checked = false;
+      clearAgentChoices();
+      customAgentOptions.open = false;
+      testResultVisible = false;
+      renderProfileSelector();
+      updateFieldHints();
+      if (profile.provider === acpProvider) void discoverAgents();
+    }
+
+    function showSettings(result) {
+      settingsView = result;
+      const active = result.profiles?.find((profile) => profile.id === result.active_profile_id);
+      showProfile(active || result, !active && !result.provider && Array.isArray(result.profiles));
     }
 
     async function openSettings() {
@@ -351,15 +666,10 @@
       try {
         const result = await settingsRequest('/model-settings', { signal: load.signal });
         if (loadingSettings !== load) return;
-        currentSettings = result;
-        provider.value = result.provider || '';
-        endpoint.value = result.base_url || '';
-        model.value = result.model || '';
-        imageInput.value = result.image_input === 'text' ? 'text' : 'auto';
-        updateFieldHints();
+        showSettings(result);
         setFieldsDisabled(false);
         setStatus(result.warning || '', Boolean(result.warning));
-        provider.focus();
+        focusProfileControls();
       } catch (error) {
         if (loadingSettings === load) setStatus(error.message, true);
       } finally {
@@ -369,13 +679,17 @@
 
     function closeSettings() {
       if (savingSettings) return;
+      dismissConfirmation(false);
       loadingSettings?.abort();
       loadingSettings = undefined;
+      choosingAgentFile?.abort();
+      choosingAgentFile = undefined;
       testingSettings?.abort();
       testingSettings = undefined;
       testButton.textContent = '测试连接';
       testResultVisible = false;
       setStatus('');
+      clearAgentChoices();
       form.reset();
       if (nativeDialog) {
         dialog.close();
@@ -388,13 +702,167 @@
       postToWorkbench({ kind: 'model-settings-closed' });
     }
 
+    function confirmSettingsAction(trigger, message, label, action) {
+      pendingConfirmation = { trigger, action };
+      el('settings-confirmation-message').textContent = message;
+      confirmButton.textContent = label;
+      confirmationPanel.hidden = false;
+      setFieldsDisabled(true);
+      cancelConfirmButton.focus();
+    }
+
+    function dismissConfirmation(restoreFocus) {
+      const confirmation = pendingConfirmation;
+      if (!confirmation) return;
+      pendingConfirmation = undefined;
+      confirmationPanel.hidden = true;
+      setFieldsDisabled(false);
+      if (restoreFocus) confirmation.trigger.focus();
+      return confirmation.action;
+    }
+
+    function leaveDraft(trigger, label, action) {
+      if (hasDraftChanges()) {
+        confirmSettingsAction(trigger, '这套配置的修改尚未保存。继续会丢弃这些修改。', label, action);
+      } else {
+        action();
+      }
+    }
+
+    function escapeSettings() {
+      if (pendingConfirmation) dismissConfirmation(true);
+      else closeSettings();
+    }
+
+    function focusProfileControls() {
+      const selected = profileList.querySelector('button[aria-pressed="true"]');
+      if (selected?.getClientRects().length) selected.focus();
+      else if (settingsView.profiles?.length && profileSelect.getClientRects().length) profileSelect.focus();
+      else provider.focus();
+    }
+
+    function selectProfile(id, trigger) {
+      const next = settingsView.profiles.find((profile) => profile.id === id);
+      if (!next || next.id === selectedProfile.id) return;
+      leaveDraft(trigger, '切换配置', () => {
+        showProfile(next);
+        setStatus('');
+        focusProfileControls();
+      });
+    }
+
+    profileSelect.addEventListener('change', () => {
+      const id = profileSelect.value;
+      profileSelect.value = selectedProfile.id || '';
+      selectProfile(id, profileSelect);
+    });
+    profileList.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-profile-id]');
+      if (button) selectProfile(button.dataset.profileId, button);
+    });
+    newProfileButton.addEventListener('click', () => {
+      leaveDraft(newProfileButton, '新建配置', () => {
+        showProfile({}, true);
+        setStatus('');
+        profileName.focus();
+      });
+    });
+    cancelConfirmButton.addEventListener('click', () => dismissConfirmation(true));
+    confirmButton.addEventListener('click', () => dismissConfirmation(false)?.());
+
     provider.addEventListener('change', () => {
       endpoint.value = defaults[provider.value]?.url || '';
       model.value = '';
       key.value = '';
       clearKey.checked = false;
+      clearAgentChoices();
       updateFieldHints();
+      if (provider.value === acpProvider) void discoverAgents();
     });
+
+    function syncAgentSelection() {
+      const command = agentCommand.value.trim();
+      const match = agentCandidates.find((candidate) => candidate.command === command);
+      agentSelect.value = match?.command || '';
+      chooseAgentEmpty.hidden = Boolean(command || agentCandidates.length);
+      const status = match ? '测试连接可确认登录状态和截图能力。'
+        : command ? '已选自定义启动程序。' : agentCandidates.length ? '选择要使用的 Agent。'
+          : '未检测到兼容的 Agent。';
+      discoveryStatus.textContent = missingAgentAdapters.length && !command
+        ? `${status} 检测到 ${missingAgentAdapters.join('、')}，需要安装 ACP 适配器。`
+        : status;
+    }
+
+    async function discoverAgents(moveFocus = false) {
+      clearAgentChoices();
+      const scan = new AbortController();
+      detectingAgents = scan;
+      detectAgentsButton.disabled = true;
+      detectAgentsButton.textContent = '正在检测…';
+      discoveryStatus.textContent = '正在查找本机已安装的 Agent…';
+      try {
+        const result = await settingsRequest('/model-settings/agents', { signal: scan.signal });
+        if (detectingAgents !== scan) return;
+        agentCandidates = Array.isArray(result.agents) ? result.agents : [];
+        missingAgentAdapters = Array.isArray(result.needs_adapter) ? result.needs_adapter : [];
+        agentSelect.replaceChildren(new Option('选择本机 Agent', ''), ...agentCandidates.map((agent) => new Option(agent.name, agent.command)));
+        detectedAgentsField.hidden = !agentCandidates.length;
+        if (agentCandidates.length === 1 && !agentCommand.value.trim()) {
+          agentCommand.value = agentCandidates[0].command;
+          agentArgs.value = agentCandidates[0].args || '';
+        }
+        syncAgentSelection();
+        if (moveFocus && agentCandidates.length) agentSelect.focus();
+      } catch (error) {
+        if (detectingAgents === scan) {
+          discoveryStatus.textContent = error.message;
+          chooseAgentEmpty.hidden = Boolean(agentCommand.value.trim());
+        }
+      } finally {
+        if (detectingAgents === scan) {
+          detectingAgents = undefined;
+          detectAgentsButton.disabled = false;
+          detectAgentsButton.textContent = '重新检测';
+        }
+      }
+    }
+    detectAgentsButton.addEventListener('click', () => { void discoverAgents(true); });
+    agentSelect.addEventListener('change', () => {
+      const agent = agentCandidates.find((candidate) => candidate.command === agentSelect.value);
+      agentCommand.value = agent?.command || '';
+      agentArgs.value = agent?.args || '';
+      if (agent) customAgentOptions.open = false;
+      syncAgentSelection();
+    });
+    agentCommand.addEventListener('input', syncAgentSelection);
+    async function pickAgentFile(event) {
+      const trigger = event.currentTarget;
+      const picker = new AbortController();
+      choosingAgentFile = picker;
+      setFieldsDisabled(true);
+      try {
+        const result = await sendSettings('/model-settings/choose-agent', 'POST', {}, picker.signal);
+        if (choosingAgentFile !== picker || !result.command) return;
+        if (result.command !== agentCommand.value) {
+          agentCommand.value = result.command;
+          const match = agentCandidates.find((candidate) => candidate.command === result.command);
+          agentArgs.value = match?.args || '';
+          customAgentOptions.open = !match;
+        }
+        clearTestResult();
+        syncAgentSelection();
+      } catch (error) {
+        if (choosingAgentFile === picker) setStatus(error.message, true);
+      } finally {
+        if (choosingAgentFile === picker) {
+          choosingAgentFile = undefined;
+          setFieldsDisabled(false);
+          (trigger.hidden ? chooseAgentFile : trigger).focus();
+        }
+      }
+    }
+    chooseAgentFile.addEventListener('click', pickAgentFile);
+    chooseAgentEmpty.addEventListener('click', pickAgentFile);
     endpoint.addEventListener('input', updateFieldHints);
     clearKey.addEventListener('change', () => {
       if (clearKey.checked) key.value = '';
@@ -408,16 +876,17 @@
     form.addEventListener('input', clearTestResult);
     form.addEventListener('change', clearTestResult);
     closeButton.addEventListener('click', closeSettings);
+    dismissButton.addEventListener('click', closeSettings);
     dialog.addEventListener('cancel', (event) => {
       event.preventDefault();
-      closeSettings();
+      escapeSettings();
     });
     dialog.addEventListener('keydown', (event) => {
       if (nativeDialog) return;
-      if (event.key === 'Escape') closeSettings();
+      if (event.key === 'Escape') escapeSettings();
       if (event.key !== 'Tab') return;
-      const controls = [...dialog.querySelectorAll('button, input, select')]
-        .filter((control) => !control.matches(':disabled, [hidden] *'));
+      const controls = [...dialog.querySelectorAll('button, input, select, textarea, summary')]
+        .filter((control) => !control.matches(':disabled') && control.getClientRects().length);
       const first = controls[0];
       const last = controls[controls.length - 1];
       if (event.shiftKey && document.activeElement === first) {
@@ -428,17 +897,37 @@
         first?.focus();
       }
     });
+    function validateDraft() {
+      if (!form.reportValidity()) return false;
+      if (provider.value !== acpProvider || agentCommand.value.trim() || detectingAgents) return true;
+      setStatus('请选择本机 Agent，或选取自定义启动程序。', true);
+      if (agentCandidates.length) agentSelect.focus();
+      else {
+        customAgentOptions.open = true;
+        agentCommand.focus();
+      }
+      return false;
+    }
+
     testButton.addEventListener('click', async () => {
-      if (testButton.disabled || !form.reportValidity()) return;
+      if (testButton.disabled || !validateDraft()) return;
+      const draft = readDraft();
       const test = new AbortController();
       testingSettings = test;
       testResultVisible = false;
       setFieldsDisabled(true);
       testButton.textContent = '正在测试…';
-      setStatus('正在连接模型服务…');
+      setStatus(draft.provider === acpProvider ? '正在连接本地 Agent…' : '正在连接模型服务…');
       try {
-        const result = await postSettings('/model-settings/test', test.signal);
-        if (testingSettings === test) setStatus(`文本连接成功 · ${result.elapsed_ms} ms。图片能力在实际解读时确认。`);
+        const result = await sendSettings('/model-settings/test', 'POST', draft, test.signal);
+        if (testingSettings !== test) return;
+        if (result.agent) {
+          const label = [result.agent.name || '本地 Agent', result.agent.version].filter(Boolean).join(' ');
+          const images = result.agent.images ? '支持截图输入' : '仅使用文本证据';
+          setStatus(`${label} 连接成功 · ${result.elapsed_ms} ms · ${images}`, false, true);
+        } else {
+          setStatus(`文本连接成功 · ${result.elapsed_ms} ms`, false, true);
+        }
       } catch (error) {
         if (testingSettings === test) setStatus(error.message, true);
       } finally {
@@ -450,26 +939,55 @@
         }
       }
     });
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      if (saveButton.disabled) return;
+    async function commitSettings(path, method, draft, message) {
       savingSettings = true;
       testResultVisible = false;
       setFieldsDisabled(true);
       closeButton.disabled = true;
-      saveButton.textContent = '正在保存…';
-      setStatus('正在保存模型设置…');
+      dismissButton.disabled = true;
+      setStatus(message);
       try {
-        await postSettings('/model-settings');
+        return await sendSettings(path, method, draft);
       } catch (error) {
         setStatus(error.message, true);
-        return;
       } finally {
         savingSettings = false;
         setFieldsDisabled(false);
         closeButton.disabled = false;
-        saveButton.textContent = '保存并生效';
+        dismissButton.disabled = false;
       }
+    }
+
+    activateButton.addEventListener('click', () => {
+      leaveDraft(activateButton, '设为当前', async () => {
+        const result = await commitSettings('/model-settings/activate', 'POST', { profile_id: selectedProfile.id }, '正在切换模型配置…');
+        if (!result) return;
+        showSettings(result);
+        setStatus('模型配置已切换。');
+        focusProfileControls();
+        postToWorkbench({ kind: 'model-settings-updated' });
+      });
+    });
+    deleteButton.addEventListener('click', () => {
+      const { id, name } = selectedProfile;
+      const wasActive = id === settingsView.active_profile_id;
+      const message = wasActive ? `删除当前配置「${name}」？` : `删除配置「${name}」？`;
+      confirmSettingsAction(deleteButton, message, '确认删除', async () => {
+        const result = await commitSettings('/model-settings', 'DELETE', { profile_id: id }, '正在删除模型配置…');
+        if (!result) return;
+        showSettings(result);
+        setStatus('模型配置已删除。');
+        focusProfileControls();
+        if (wasActive) postToWorkbench({ kind: 'model-settings-updated' });
+      });
+    });
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (saveButton.disabled || !validateDraft()) return;
+      saveButton.textContent = '正在保存…';
+      const result = await commitSettings('/model-settings', 'POST', readDraft(), '正在保存模型设置…');
+      saveButton.textContent = '保存并生效';
+      if (!result) return;
       closeSettings();
       postToWorkbench({ kind: 'model-settings-updated' });
     });
@@ -492,6 +1010,18 @@
       }
       if (data?.kind === 'workbench-ready') sendDesktopInfo();
       if (data?.kind === 'open-model-settings') await openSettings();
+      if (data?.kind === 'acp-explain') {
+        const { requestId, runId, refresh } = data;
+        if (!settingsToken || !Number.isSafeInteger(requestId) || requestId < 1 ||
+            typeof runId !== 'string' || !/^[a-f0-9]{32}$/.test(runId) || typeof refresh !== 'boolean') return;
+        try {
+          const result = await sendSettings('/model-settings/explain', 'POST', { run_id: runId, refresh });
+          postToWorkbench({ kind: 'acp-explain-result', requestId, result });
+        } catch (error) {
+          postToWorkbench({ kind: 'acp-explain-result', requestId, error: error.message });
+        }
+        return;
+      }
       if (data?.kind !== 'save-artifact') return;
       let status = '保存失败';
       try {

@@ -8,9 +8,12 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"streamanalyzer/internal/acp"
 	"streamanalyzer/internal/diagnostic"
 )
 
@@ -31,39 +34,81 @@ func (s Shell) serveModelSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	isTest := r.URL.Path == "/model-settings/test"
-	if r.Method == http.MethodGet && !isTest {
-		_ = json.NewEncoder(w).Encode(settings.Current())
+	path := r.URL.Path
+	isSettings := path == "/model-settings"
+	isDiscovery := path == "/model-settings/agents"
+	if r.Method == http.MethodGet && (isSettings || isDiscovery) {
+		if isDiscovery {
+			_ = json.NewEncoder(w).Encode(discoverInstalledACPAgents())
+		} else {
+			_ = json.NewEncoder(w).Encode(settings.Current())
+		}
 		return
 	}
-	if r.Method != http.MethodPost {
-		allow := "GET, POST"
-		if isTest {
-			allow = http.MethodPost
+	isDelete := r.Method == http.MethodDelete
+	if isDiscovery || (r.Method != http.MethodPost && !(isSettings && isDelete)) {
+		allow := http.MethodPost
+		if isSettings {
+			allow = "GET, POST, DELETE"
+		} else if isDiscovery {
+			allow = http.MethodGet
 		}
 		w.Header().Set("Allow", allow)
 		writeSettingsError(w, http.StatusMethodNotAllowed, "模型设置请求方式无效")
 		return
 	}
-	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || mediaType != "application/json" {
-		writeSettingsError(w, http.StatusUnsupportedMediaType, "模型设置需要 JSON")
+	if path == "/model-settings/explain" {
+		s.explainWithLocalAgent(w, r)
 		return
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
-	decoder.DisallowUnknownFields()
-	var request modelSettingsRequest
-	if err := decoder.Decode(&request); err != nil || decoder.Decode(new(any)) != io.EOF {
-		writeSettingsError(w, http.StatusBadRequest, "模型设置格式错误或超出大小上限")
+	if path == "/model-settings/choose-agent" {
+		s.chooseAgentFile(w, r)
+		return
+	}
+	if isDelete || path == "/model-settings/activate" {
+		var request struct {
+			ProfileID string `json:"profile_id"`
+		}
+		if !decodeModelSettingsRequest(w, r, &request) {
+			return
+		}
+		change := settings.Activate
+		if isDelete {
+			change = settings.Delete
+		}
+		view, err := change(request.ProfileID, s.App.server.SetDiagnosticModel)
+		writeModelSettingsResult(w, view, err)
 		return
 	}
 
-	if isTest {
+	var request modelSettingsRequest
+	if !decodeModelSettingsRequest(w, r, &request) {
+		return
+	}
+	if path == "/model-settings/test" {
 		testModelSettings(w, r.Context(), settings, request)
 		return
 	}
-
 	view, err := settings.Save(request, s.App.server.SetDiagnosticModel)
+	writeModelSettingsResult(w, view, err)
+}
+
+func decodeModelSettingsRequest(w http.ResponseWriter, r *http.Request, request any) bool {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		writeSettingsError(w, http.StatusUnsupportedMediaType, "模型设置需要 JSON")
+		return false
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(request); err != nil || decoder.Decode(new(any)) != io.EOF {
+		writeSettingsError(w, http.StatusBadRequest, "模型设置格式错误或超出大小上限")
+		return false
+	}
+	return true
+}
+
+func writeModelSettingsResult(w http.ResponseWriter, view modelSettingsView, err error) {
 	switch {
 	case err == nil:
 		_ = json.NewEncoder(w).Encode(view)
@@ -71,8 +116,14 @@ func (s Shell) serveModelSettings(w http.ResponseWriter, r *http.Request) {
 		writeSettingsError(w, http.StatusBadRequest, "模型配置超出系统凭据库的容量上限")
 	case errors.Is(err, diagnostic.ErrInvalid):
 		writeInvalidModelSettings(w, err)
+	case errors.Is(err, errModelProfilesConflict):
+		writeSettingsError(w, http.StatusConflict, errModelProfilesConflict.Error())
+	case errors.Is(err, errModelProfilesUnavailable):
+		writeSettingsError(w, http.StatusServiceUnavailable, errModelProfilesUnavailable.Error())
+	case errors.Is(err, errModelCredentialsUnavailable):
+		writeSettingsError(w, http.StatusServiceUnavailable, errModelCredentialsUnavailable.Error())
 	default:
-		writeSettingsError(w, http.StatusServiceUnavailable, "系统凭据库保存失败，请确认已解锁后重试")
+		writeSettingsError(w, http.StatusServiceUnavailable, "无法保存模型设置，请重试")
 	}
 }
 
@@ -80,18 +131,82 @@ func testModelSettings(w http.ResponseWriter, ctx context.Context, settings *mod
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	start := time.Now()
-	err := settings.TestConnection(ctx, request)
+	agent, err := settings.TestConnection(ctx, request)
 	switch {
 	case err == nil:
 		_ = json.NewEncoder(w).Encode(struct {
-			ElapsedMS int64 `json:"elapsed_ms"`
-		}{ElapsedMS: time.Since(start).Milliseconds()})
+			ElapsedMS int64     `json:"elapsed_ms"`
+			Agent     *acp.Info `json:"agent,omitempty"`
+		}{ElapsedMS: time.Since(start).Milliseconds(), Agent: agent})
 	case errors.Is(err, diagnostic.ErrInvalid):
 		writeInvalidModelSettings(w, err)
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		writeSettingsError(w, http.StatusGatewayTimeout, diagnostic.ModelConnectionMessage(ctx.Err()))
 	default:
 		writeSettingsError(w, http.StatusBadGateway, diagnostic.ModelConnectionMessage(err))
+	}
+}
+
+func (s Shell) chooseAgentFile(w http.ResponseWriter, r *http.Request) {
+	if !decodeModelSettingsRequest(w, r, &struct{}{}) {
+		return
+	}
+	const pickerError = "无法打开文件选择器，请直接填写启动程序路径"
+	if s.ChooseAgentFile == nil {
+		writeSettingsError(w, http.StatusServiceUnavailable, pickerError)
+		return
+	}
+	path, err := s.ChooseAgentFile()
+	if err != nil {
+		writeSettingsError(w, http.StatusServiceUnavailable, pickerError)
+		return
+	}
+	if path == "" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if !filepath.IsAbs(path) {
+		writeSettingsError(w, http.StatusBadRequest, "请选择一个启动程序文件")
+		return
+	}
+	file, err := os.Stat(path)
+	if err != nil || !file.Mode().IsRegular() {
+		writeSettingsError(w, http.StatusBadRequest, "请选择一个启动程序文件")
+		return
+	}
+	_ = json.NewEncoder(w).Encode(struct {
+		Command string `json:"command"`
+	}{Command: path})
+}
+
+func (s Shell) explainWithLocalAgent(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		RunID   string `json:"run_id"`
+		Refresh bool   `json:"refresh"`
+	}
+	if !decodeModelSettingsRequest(w, r, &request) {
+		return
+	}
+	result, err := s.App.server.ExplainWithLocalAgent(r.Context(), request.RunID, request.Refresh)
+	switch {
+	case err == nil:
+		_ = json.NewEncoder(w).Encode(result)
+	case errors.Is(err, diagnostic.ErrNotFound):
+		writeSettingsError(w, http.StatusNotFound, "找不到排障记录")
+	case errors.Is(err, diagnostic.ErrPending):
+		writeSettingsError(w, http.StatusConflict, "该记录尚无可用报告")
+	case errors.Is(err, diagnostic.ErrModelChanged), errors.Is(err, diagnostic.ErrUnconfigured):
+		writeSettingsError(w, http.StatusConflict, "模型配置已更新，请重新选择本地 Agent")
+	case errors.Is(err, diagnostic.ErrReportChanged):
+		writeSettingsError(w, http.StatusConflict, "排障记录已更新，请刷新报告后重试")
+	case errors.Is(err, diagnostic.ErrBusy):
+		writeSettingsError(w, http.StatusServiceUnavailable, "当前任务较多，请稍后重试")
+	case errors.Is(err, context.DeadlineExceeded):
+		writeSettingsError(w, http.StatusGatewayTimeout, "本地 Agent 解读超时，请重试")
+	case errors.Is(err, diagnostic.ErrProvider):
+		writeSettingsError(w, http.StatusBadGateway, diagnostic.ModelConnectionMessage(err))
+	default:
+		writeSettingsError(w, http.StatusInternalServerError, "本地 Agent 解读失败，请重试")
 	}
 }
 

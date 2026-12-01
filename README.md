@@ -91,7 +91,8 @@ wails3 task package:darwin
 
 排障工作台支持调用大模型对规则证据与异常截图进行综合解读，支持 **DeepSeek、Anthropic Claude、Google Gemini 及任意 OpenAI 兼容接口**。原始流与播放地址始终保留在本地，仅发送脱敏后的指标、证据 ID 及按需附带的异常截图。
 
-- **桌面端**：点击排障工作台右上角「模型设置」直接配置并测试连接，密钥保存在系统凭据库（macOS 钥匙串 / Windows 凭据管理器 / Linux Secret Service），保存后立即生效且优先于环境变量。
+- **桌面端**：在排障工作台右上角打开「模型设置」，可为不同厂商和模型新建命名配置、测试连接，并从已保存的配置中切换当前模型。每套配置有自己的 API Key，密钥保存在系统凭据库（macOS 钥匙串 / Windows 凭据管理器 / Linux Secret Service）。切换后立即用于后续解读，桌面端当前配置优先于环境变量。
+- **本地 Agent（ACP）**：在桌面模型设置的新配置里选择「本地 Agent（ACP）」，应用会从常见安装位置查找 Codex ACP、Claude Agent ACP、Gemini CLI 或 OpenCode。找到一个会直接选中，找到多个时按名称选择。也可展开「自定义启动程序」选取文件，按需填写启动参数，每行一个。先在 Agent 自己的客户端完成认证，再测试连接。启用后，在整份报告中点击「用本地 Agent 解读」。自动补查继续采集证据，整体解读由你手动触发。 [ACP 协议](https://agentclientprotocol.com/protocol/v1/overview) · [Agent 兼容列表](https://agentclientprotocol.com/get-started/registry)
 - **独立 Web 服务**：通过环境变量配置：
 
 | 环境变量 | 说明 | 示例值 |

@@ -19,9 +19,13 @@ const (
 	ProviderDeepSeek         = "deepseek"
 	ProviderAnthropic        = "anthropic"
 	ProviderGemini           = "gemini"
+	ProviderACP              = "acp"
 )
 
-var ErrModelChanged = errors.New("model configuration changed during explanation")
+var (
+	ErrModelChanged    = errors.New("model configuration changed during explanation")
+	ErrModelManualOnly = errors.New("local Agent only supports manual desktop report explanation")
+)
 
 type ModelIdentity struct {
 	Provider string
@@ -163,6 +167,10 @@ func (c modelClient) postMode(ctx context.Context, path string, headers map[stri
 }
 
 func (c modelClient) parse(content string, report Report) (Explanation, error) {
+	return parseModelExplanation(c.identity, content, report)
+}
+
+func parseModelExplanation(identity ModelIdentity, content string, report Report) (Explanation, error) {
 	content = strings.TrimSpace(content)
 	if body, fenced := strings.CutPrefix(content, "```"); fenced {
 		content = strings.TrimSpace(strings.TrimSuffix(body, "```"))
@@ -181,8 +189,8 @@ func (c modelClient) parse(content string, report Report) (Explanation, error) {
 	if !validExplanation(result, report.Findings) {
 		return Explanation{}, fmt.Errorf("%w: 模型输出格式或证据引用无效", ErrProvider)
 	}
-	result.Provider = c.identity.Provider
-	result.Model = c.identity.Model
+	result.Provider = identity.Provider
+	result.Model = identity.Model
 	slices.SortStableFunc(result.Hypotheses, func(a, b Hypothesis) int {
 		return cmp.Compare(modelPriorityRank(a.Priority), modelPriorityRank(b.Priority))
 	})

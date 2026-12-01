@@ -39,6 +39,15 @@ func (s *testModelCredentialStore) Set(account, record string) error {
 	return nil
 }
 
+func (s *modelSettings) activeCredentialAccount() string {
+	for _, entry := range s.index.Profiles {
+		if entry.ID == s.activeProfileID {
+			return s.credentialAccount(entry.Credential)
+		}
+	}
+	return ""
+}
+
 func TestModelSettingsCommitRestoreAndRedact(t *testing.T) {
 	fallback := diagnostic.ModelConfig{Provider: diagnostic.ProviderOpenAICompatible, BaseURL: "https://legacy.example/v1", Model: "old", APIKey: "legacy-secret"}
 	store := &testModelCredentialStore{}
@@ -88,7 +97,7 @@ func TestModelSettingsReuseKeysOnlyForSameEndpoint(t *testing.T) {
 	view, err := settings.Save(modelSettingsRequest{
 		Provider: diagnostic.ProviderDeepSeek, BaseURL: "https://api.deepseek.com/", Model: "updated",
 	}, apply)
-	if err != nil || !view.HasAPIKey || !strings.Contains(store.records[settings.account], "retained-secret") {
+	if err != nil || !view.HasAPIKey || !strings.Contains(store.records[settings.activeCredentialAccount()], "retained-secret") {
 		t.Fatalf("existing key was not retained: %v", err)
 	}
 	for _, attempt := range []modelSettingsRequest{
@@ -102,7 +111,7 @@ func TestModelSettingsReuseKeysOnlyForSameEndpoint(t *testing.T) {
 	view, err = settings.Save(modelSettingsRequest{
 		Provider: diagnostic.ProviderOpenAICompatible, BaseURL: "http://127.0.0.1:11434/v1", Model: "local",
 	}, apply)
-	if err != nil || view.HasAPIKey || strings.Contains(store.records[settings.account], "retained-secret") {
+	if err != nil || view.HasAPIKey || strings.Contains(store.records[settings.activeCredentialAccount()], "retained-secret") {
 		t.Fatalf("the previous key followed the switch to a keyless endpoint: %v", err)
 	}
 	view, err = settings.Save(modelSettingsRequest{
@@ -114,7 +123,7 @@ func TestModelSettingsReuseKeysOnlyForSameEndpoint(t *testing.T) {
 	view, err = settings.Save(modelSettingsRequest{
 		Provider: diagnostic.ProviderOpenAICompatible, BaseURL: view.BaseURL, Model: view.Model, ClearAPIKey: true,
 	}, apply)
-	if err != nil || view.HasAPIKey || strings.Contains(store.records[settings.account], "local-secret") {
+	if err != nil || view.HasAPIKey || strings.Contains(store.records[settings.activeCredentialAccount()], "local-secret") {
 		t.Fatalf("explicit key clearing failed: %v", err)
 	}
 }

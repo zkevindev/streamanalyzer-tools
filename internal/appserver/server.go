@@ -149,6 +149,10 @@ func (s *Server) SetDiagnosticModel(model diagnostic.Explainer) {
 	s.diagnostics.SetModel(model)
 }
 
+func (s *Server) ExplainWithLocalAgent(ctx context.Context, id string, refresh bool) (diagnostic.Explanation, error) {
+	return s.diagnostics.ExplainWithLocalAgent(ctx, id, refresh)
+}
+
 func (s *Server) URL() string {
 	if s == nil || s.addr == "" {
 		return ""

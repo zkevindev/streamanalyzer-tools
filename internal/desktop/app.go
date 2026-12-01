@@ -58,8 +58,9 @@ func (a *App) Shutdown() {
 }
 
 type Shell struct {
-	App      *App
-	SaveFile func(string) (string, error)
+	App             *App
+	SaveFile        func(string) (string, error)
+	ChooseAgentFile func() (string, error)
 }
 
 func (s Shell) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +73,8 @@ func (s Shell) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveUpdates(w, r)
 		return
 	}
-	if r.URL.Path == "/model-settings" || r.URL.Path == "/model-settings/test" {
+	switch r.URL.Path {
+	case "/model-settings", "/model-settings/test", "/model-settings/activate", "/model-settings/agents", "/model-settings/choose-agent", "/model-settings/explain":
 		s.serveModelSettings(w, r)
 		return
 	}

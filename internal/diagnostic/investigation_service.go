@@ -219,6 +219,8 @@ func stallModelFailure(err error) (string, string) {
 	switch {
 	case errors.Is(err, ErrUnconfigured):
 		return "unconfigured", "尚未配置大模型，关联证据和媒体产物已保留"
+	case errors.Is(err, ErrModelManualOnly):
+		return "manual_only", "本地 Agent 仅用于手动解读整份报告，补查证据已保留"
 	case errors.Is(err, ErrModelChanged):
 		return "changed", "模型配置已变更，可使用当前模型重新解读"
 	case errors.Is(err, ErrBusy):
@@ -277,6 +279,10 @@ func (s *Service) explainStall(ctx context.Context, runID, caseID string) (Expla
 	if model == nil {
 		s.modelMu.Unlock()
 		return Explanation{}, nil, ErrUnconfigured
+	}
+	if model.identity.Provider == ProviderACP {
+		s.modelMu.Unlock()
+		return Explanation{}, nil, ErrModelManualOnly
 	}
 	if model.cancel != nil {
 		s.modelMu.Unlock()
@@ -349,7 +355,7 @@ func (s *Service) finishStallModel(ctx context.Context, runID string, item Stall
 		item.Explanation = nil
 	}
 	item.Status = "complete"
-	if item.Media.Status != "ready" || item.ModelState != "complete" {
+	if item.Media.Status != "ready" || item.ModelState != "complete" && item.ModelState != "manual_only" {
 		item.Status = "partial"
 	}
 	if ctx.Err() != nil {
@@ -387,6 +393,9 @@ func (s *Service) ExplainStall(ctx context.Context, runID, caseID string) (Stall
 	previous := investigationByID(detail.Report, caseID)
 	if previous == nil {
 		return StallInvestigation{}, ErrNotFound
+	}
+	if s.ModelIdentity().Provider == ProviderACP {
+		return StallInvestigation{}, ErrModelManualOnly
 	}
 	item := *previous
 	if len(item.Correlation.Findings) == 0 {

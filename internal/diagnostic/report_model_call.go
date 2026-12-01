@@ -65,6 +65,9 @@ func callReportModel(ctx context.Context, dir string, model Explainer, report Re
 	if ctx.Err() != nil {
 		return Explanation{}, ctx.Err()
 	}
+	if errors.Is(err, errACPTextOnly) {
+		return text("provider_text_only", nil, 0)
+	}
 	if errors.Is(err, ErrModelImagesUnsupported) {
 		return text("images_unsupported", refs, omitted)
 	}
