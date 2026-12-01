@@ -25,3 +25,7 @@ func (systemModelCredentialStore) Set(account, value string) error {
 	}
 	return err
 }
+
+func (systemModelCredentialStore) Delete(account string) error {
+	return keyring.Delete(modelCredentialService, account)
+}

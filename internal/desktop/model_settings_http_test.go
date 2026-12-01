@@ -122,6 +122,39 @@ func TestDesktopModelSettingsApplyWithoutRestart(t *testing.T) {
 		t.Fatalf("desktop model connection test exposed on the loopback server: HTTP %d", res.StatusCode)
 	}
 
+	profileRequest := func(method, path, body string, wantStatus int) modelSettingsView {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set(settingsHeader, "test-shell-only")
+		req.Header.Set("Content-Type", "application/json")
+		out := httptest.NewRecorder()
+		shell.ServeHTTP(out, req)
+		if out.Code != wantStatus || strings.Contains(out.Body.String(), key) {
+			t.Fatalf("%s %s: HTTP %d, body %s", method, path, out.Code, out.Body.String())
+		}
+		var view modelSettingsView
+		if wantStatus == http.StatusOK {
+			if err := json.Unmarshal(out.Body.Bytes(), &view); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return view
+	}
+	first := settings.Current().ActiveProfileID
+	second := profileRequest(http.MethodPost, "/model-settings", `{"new_profile":true,"profile_name":"Local","provider":"openai-compatible","base_url":"http://127.0.0.1:11434/v1","model":"local-model"}`, http.StatusOK)
+	if second.ActiveProfileID == "" || second.ActiveProfileID == first || len(second.Profiles) != 2 || second.Model != "local-model" {
+		t.Fatalf("save did not create and activate another profile: %+v", second)
+	}
+	profileRequest(http.MethodPost, "/model-settings/activate", `{"profile_id":"missing"}`, http.StatusBadRequest)
+	selected := profileRequest(http.MethodPost, "/model-settings/activate", `{"profile_id":"`+first+`"}`, http.StatusOK)
+	if selected.ActiveProfileID != first || selected.Model != "deepseek-flash" || !selected.HasAPIKey {
+		t.Fatalf("activation did not restore original profile: %+v", selected)
+	}
+	afterDelete := profileRequest(http.MethodDelete, "/model-settings", `{"profile_id":"`+second.ActiveProfileID+`"}`, http.StatusOK)
+	if len(afterDelete.Profiles) != 1 || afterDelete.ActiveProfileID != first {
+		t.Fatalf("delete changed more than the selected profile: %+v", afterDelete)
+	}
+
 	reopened, model, err := openModelSettingsWithStore(dir, diagnostic.ModelConfig{}, credentials)
 	if err != nil || model == nil || !reopened.Current().HasAPIKey || model.Identity().Provider != "deepseek" {
 		t.Fatalf("settings did not survive reinitialization: model=%v error=%v", model != nil, err)

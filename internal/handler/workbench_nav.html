@@ -3,8 +3,8 @@
 <header class="workbench-header">
   <div class="workbench-header-inner">
     <a class="workbench-brand" href="/">
-      <svg class="workbench-mark" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19h6l4-8 5 16 6-23 6 23 5-16 4 8h6"/></svg>
-      Stream Analyzer
+      <span class="workbench-brand-icon"><svg class="workbench-mark" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19h6l4-8 5 16 6-23 6 23 5-16 4 8h6"/></svg></span>
+      <span class="workbench-brand-name">Stream Analyzer</span>
     </a>
     <nav class="workbench-sections" aria-label="主导航">
       <a class="workbench-tab" href="/"{{if eq .Page "index"}} aria-current="page"{{end}}>{{template "icon-home"}}首页</a>
@@ -13,17 +13,16 @@
       <a class="workbench-tab" href="/history"{{if eq .Page "history"}} aria-current="page"{{end}}>{{template "icon-history"}}任务记录</a>
     </nav>
     <div class="workbench-actions">
-      <button type="button" class="workbench-setting" id="theme-toggle" aria-pressed="false" title="切换浅色 / 暗夜示波器主题">暗夜示波器</button>
       {{if eq .Page "diagnostics" -}}
       <button type="button" class="workbench-setting" id="model-settings" aria-haspopup="dialog" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
         模型设置
       </button>
       {{- end}}
+      <button type="button" class="workbench-setting" id="theme-toggle" aria-pressed="false" title="切换浅色 / 暗夜示波器主题">暗夜示波器</button>
     </div>
   </div>
 </header>
-<div class="workbench-context"><span>{{if .Diagnostics}}排障工作台{{else if .Simulator}}协议模拟器{{else if eq .Page "history"}}任务记录{{else}}首页{{end}}</span></div>
 {{- end}}
 
 {{define "icon-home"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>{{end}}

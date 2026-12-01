@@ -395,6 +395,8 @@ func diagnosticError(c *gin.Context, err error) {
 		status, message = http.StatusConflict, "该记录尚无可用报告"
 	case errors.Is(err, diagnostic.ErrModelChanged):
 		status, message = http.StatusConflict, "模型配置已更新，请重新生成解读"
+	case errors.Is(err, diagnostic.ErrModelManualOnly):
+		status, message = http.StatusConflict, "请在桌面端手动使用本地 Agent 解读整份报告"
 	case errors.Is(err, diagnostic.ErrReportChanged):
 		status, message = http.StatusConflict, "排障记录已更新，请刷新报告后重试"
 	case errors.Is(err, diagnostic.ErrBusy):

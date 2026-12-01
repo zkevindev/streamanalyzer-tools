@@ -56,13 +56,14 @@ func Run() {
 		Assets: application.AssetOptions{Handler: Shell{
 			App: desktop,
 			SaveFile: func(filename string) (string, error) {
-				path, err := app.Dialog.SaveFile().SetMessage("保存排障产物").SetFilename(filename).
-					CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
-				// Wails exposes Windows dialog cancellation through an internal error sentinel.
-				if runtime.GOOS == "windows" && path == "" && err != nil && err.Error() == "cancelled by user" {
-					return "", nil
-				}
-				return path, err
+				return normalizeFileSelection(app.Dialog.SaveFile().SetMessage("保存排障产物").SetFilename(filename).
+					CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection())
+			},
+			ChooseAgentFile: func() (string, error) {
+				return normalizeFileSelection(app.Dialog.OpenFile().SetTitle("选择 ACP 启动程序").
+					SetMessage("选择已安装的 ACP 启动程序").SetButtonText("选择").
+					CanChooseFiles(true).CanChooseDirectories(false).TreatsFilePackagesAsDirectories(true).
+					AttachToWindow(window).PromptForSingleSelection())
 			},
 		}},
 		OnShutdown: desktop.Shutdown,
@@ -80,6 +81,14 @@ func Run() {
 		desktop.Shutdown()
 		log.Fatal(err)
 	}
+}
+
+func normalizeFileSelection(path string, err error) (string, error) {
+	// Wails exposes Windows dialog cancellation through an internal error sentinel.
+	if runtime.GOOS == "windows" && path == "" && err != nil && err.Error() == "cancelled by user" {
+		return "", nil
+	}
+	return path, err
 }
 
 func dataDirectory(explicit string) (string, error) {

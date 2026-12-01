@@ -444,6 +444,13 @@ func (s *Service) runAutomaticInvestigation(ctx context.Context, id string, job 
 		canceled()
 		return
 	}
+	finishManualOnly := func(current *AutomaticInvestigation) {
+		finishAutomaticState(current, "partial", "not_requested", "model_manual_only", "已完成自动补查，请使用本地 Agent 手动解读整份报告")
+	}
+	if s.ModelIdentity().Provider == ProviderACP {
+		_ = s.updateAutomaticInvestigation(id, finishManualOnly)
+		return
+	}
 	if err := s.updateAutomaticInvestigation(id, func(current *AutomaticInvestigation) {
 		current.State = "summarizing"
 		current.ModelState = "pending"
@@ -470,6 +477,10 @@ func (s *Service) runAutomaticInvestigation(ctx context.Context, id string, job 
 	}
 	if modelErr != nil {
 		_ = s.updateAutomaticInvestigation(id, func(current *AutomaticInvestigation) {
+			if errors.Is(modelErr, ErrModelManualOnly) {
+				finishManualOnly(current)
+				return
+			}
 			status, modelState, code, message := "partial", "failed", "model_failed", "统一模型总结未完成，可稍后重试"
 			if errors.Is(modelErr, ErrUnconfigured) {
 				status, modelState, code, message = "unconfigured", "unconfigured", "model_unconfigured", "已保留补查证据，模型尚未配置"

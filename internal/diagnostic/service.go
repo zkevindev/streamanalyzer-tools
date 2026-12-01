@@ -569,16 +569,21 @@ func (s *Service) detail(id string) (Detail, error) {
 }
 
 func (s *Service) Explain(ctx context.Context, id string) (Explanation, error) {
-	return s.explain(ctx, id, false)
+	return s.explain(ctx, id, false, false)
 }
 
 // RefreshExplanation uses the current model even if the run already has an
 // explanation from a model with the same provider and name.
 func (s *Service) RefreshExplanation(ctx context.Context, id string) (Explanation, error) {
-	return s.explain(ctx, id, true)
+	return s.explain(ctx, id, true, false)
 }
 
-func (s *Service) explain(ctx context.Context, id string, refresh bool) (Explanation, error) {
+// ExplainWithLocalAgent is the explicit desktop entry point for an ACP process.
+func (s *Service) ExplainWithLocalAgent(ctx context.Context, id string, refresh bool) (Explanation, error) {
+	return s.explain(ctx, id, refresh, true)
+}
+
+func (s *Service) explain(ctx context.Context, id string, refresh, localAgent bool) (Explanation, error) {
 	detail, err := s.Detail(id)
 	if err != nil {
 		return Explanation{}, err
@@ -590,10 +595,17 @@ func (s *Service) explain(ctx context.Context, id string, refresh bool) (Explana
 	model := s.model
 	if model == nil {
 		s.modelMu.Unlock()
-		if !refresh && detail.Explanation != nil {
+		if !localAgent && !refresh && detail.Explanation != nil {
 			return *detail.Explanation, nil
 		}
 		return Explanation{}, ErrUnconfigured
+	}
+	if usesACP := model.identity.Provider == ProviderACP; usesACP != localAgent {
+		s.modelMu.Unlock()
+		if usesACP {
+			return Explanation{}, ErrModelManualOnly
+		}
+		return Explanation{}, ErrModelChanged
 	}
 	// Re-read the cache and its complete numeric scope under the same lock
 	// order used by completion. A policy change or changed image cannot reuse

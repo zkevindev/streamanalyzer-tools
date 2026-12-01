@@ -1520,6 +1520,8 @@ func investigationModelLabel(state string) string {
 		return "已生成建议"
 	case "unconfigured":
 		return "尚未配置大模型，可配置后生成建议"
+	case "manual_only":
+		return "可使用本地 Agent 手动解读整份报告"
 	case "failed":
 		return "模型建议生成失败，可重试"
 	case "changed":

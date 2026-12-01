@@ -3,6 +3,7 @@ package diagnostic
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -12,6 +13,8 @@ const connectionProbeInput = `Return this object: {"ok":true}`
 // ModelConfig is the configuration shared by the CLI and desktop settings.
 // APIKey is excluded from JSON so configuration views cannot expose it.
 type ModelConfig struct {
+	ACPCommand string `json:"acp_command,omitempty"`
+	ACPArgs    string `json:"acp_args,omitempty"`
 	ImageInput string `json:"image_input,omitempty"`
 	Provider   string `json:"provider"`
 	BaseURL    string `json:"base_url"`
@@ -23,6 +26,16 @@ type ModelConfig struct {
 // zero value for an unconfigured model.
 func (c ModelConfig) Normalize() ModelConfig {
 	c.Provider = strings.ToLower(strings.TrimSpace(c.Provider))
+	if c.Provider == ProviderACP {
+		c.ACPCommand = strings.TrimSpace(c.ACPCommand)
+		c.ACPArgs = strings.Join(acpArguments(c.ACPArgs), "\n")
+		c.BaseURL, c.APIKey, c.Model = "", "", ""
+		if c.ACPCommand != "" {
+			c.Model = filepath.Base(c.ACPCommand)
+		}
+	} else {
+		c.ACPCommand, c.ACPArgs = "", ""
+	}
 	c.BaseURL = strings.TrimSpace(c.BaseURL)
 	if endpoint := strings.TrimRight(c.BaseURL, "/"); endpoint != "" {
 		c.BaseURL = endpoint
@@ -71,8 +84,10 @@ func (c ModelConfig) NewExplainer() (Explainer, error) {
 		model, err = NewAnthropic(c.BaseURL, c.Model, c.APIKey)
 	case ProviderGemini:
 		model, err = NewGemini(c.BaseURL, c.Model, c.APIKey)
+	case ProviderACP:
+		return newACPExplainer(c)
 	default:
-		return nil, fmt.Errorf("%w: 模型厂商须为 openai-compatible、deepseek、anthropic 或 gemini", ErrInvalid)
+		return nil, fmt.Errorf("%w: 模型厂商须为 openai-compatible、deepseek、anthropic、gemini 或 acp", ErrInvalid)
 	}
 	if err != nil {
 		return nil, err
@@ -83,8 +98,7 @@ func (c ModelConfig) NewExplainer() (Explainer, error) {
 	return model, nil
 }
 
-// TestConnection checks that the configured model can generate a response.
-// It sends a fixed prompt and does not use diagnostic report data.
+// TestConnection checks that the configured backend can answer a fixed probe.
 func (c ModelConfig) TestConnection(ctx context.Context) error {
 	model, err := c.NewExplainer()
 	if err != nil {

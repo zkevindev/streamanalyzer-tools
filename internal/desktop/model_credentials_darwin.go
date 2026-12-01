@@ -45,3 +45,7 @@ func (systemModelCredentialStore) Set(account, value string) error {
 	update.SetData([]byte(value))
 	return keychain.UpdateItem(modelKeychainItem(account), update)
 }
+
+func (systemModelCredentialStore) Delete(account string) error {
+	return keychain.DeleteItem(modelKeychainItem(account))
+}

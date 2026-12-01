@@ -6,66 +6,115 @@
     <title>任务记录 · Stream Analyzer</title>
     <link rel="stylesheet" href="/static/workbench-theme.css">
     <style>
-        *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-        body{background:var(--bg);color:var(--text);min-height:100dvh;font-size:14px;line-height:1.55}
-        .container{max-width:1440px;margin:0 auto}
-        .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;box-shadow:var(--shadow);margin-bottom:16px}
-        .table-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius-sm)}
-        table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
-        th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--border);vertical-align:top}
-        th{background:var(--surface-inset);font-weight:500;font-size:12px;color:var(--muted)}
-        tr:last-child td{border-bottom:none}
-        tbody tr:hover td{background:var(--surface-inset)}
-        .pill{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:var(--radius-xs);font-size:12px;font-weight:500;border:1px solid var(--border);background:var(--surface-inset);color:var(--text-secondary);white-space:nowrap}
-        .pill::before{content:"";width:6px;height:6px;border-radius:999px;background:var(--muted);flex:none}
-        .pill.running,.pill.queued,.pill.pending{background:var(--accent-light);color:var(--accent-hover);border-color:var(--accent-border)}
-        .pill.running::before,.pill.queued::before,.pill.pending::before{background:var(--accent)}
-        .pill.done,.pill.passed{background:var(--success-bg);color:var(--success);border-color:var(--success-border)}
-        .pill.done::before,.pill.passed::before{background:var(--success-dot)}
-        .pill.partial{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-border)}
-        .pill.partial::before{background:var(--warn-dot)}
-        .pill.stopped,.pill.failed{background:var(--danger-bg);color:var(--danger);border-color:var(--danger-border)}
-        .pill.stopped::before,.pill.failed::before{background:var(--danger-dot)}
-        .meta-tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:var(--radius-xs);font-size:11px;font-weight:500;border:1px solid var(--border);background:var(--surface-inset);color:var(--text-secondary);font-family:var(--font-data);vertical-align:middle}
-        .meta-tag.protected{border-color:var(--accent-border);background:var(--accent-light);color:var(--accent-hover)}
-        .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;background:var(--primary);color:var(--primary-ink);text-decoration:none;padding:6px 14px;border-radius:var(--radius-sm);font-size:13px;font-weight:500;border:1px solid var(--primary);cursor:pointer;transition:background-color var(--dur-fast) var(--ease),border-color var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease)}
-        .btn:hover{background:var(--primary-hover);border-color:var(--primary-hover)}
-        .btn:active{transform:scale(.99)}
-        .btn.secondary{background:var(--surface);color:var(--text);border-color:var(--border-strong);box-shadow:var(--shadow)}
-        .btn.secondary:hover{background:var(--surface-hover);border-color:rgb(17 20 24 / .24)}
-        .actions{display:flex;gap:6px;flex-wrap:wrap}
-        .actions button,.actions .btn{min-height:28px;padding:4px 10px;font-size:12px}
-        .empty{text-align:center;padding:40px 16px;color:var(--muted);font-size:13px}
-        .history-list{padding:0;overflow:hidden}
-        .history-list .table-wrap{border:0;border-radius:0}
-        .history-list th,.history-list td{padding:12px 18px}
-        .history-filters{display:flex;flex-wrap:wrap;align-items:end;gap:12px;padding:1.2rem 1.25rem;background:var(--surface-inset);border-bottom:1px solid var(--border)}
-        .history-filters > div{min-width:min(100%, 9rem)}
-        .history-search-field{position:relative;display:block;color:var(--muted)}
-        .history-search-field svg{width:1.14rem;height:1.14rem;position:absolute;inset-inline-start:.65rem;top:50%;transform:translateY(-50%);pointer-events:none}
-        .history-filters .history-search-field input{padding-inline-start:2.15rem}
-        .history-filters label{display:block;margin-bottom:6px;font-size:13px;font-weight:500;color:var(--text-secondary)}
-        .history-filters input,.history-filters select{min-height:36px;width:100%;min-width:0;padding:6px 12px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--surface);color:var(--text);font:inherit;font-size:14px;transition:border-color var(--dur-fast) var(--ease),box-shadow var(--dur-fast) var(--ease)}
-        .history-filters input:focus,.history-filters select:focus{outline:none;border-color:var(--accent);box-shadow:var(--ring)}
-        .history-filters .history-search{flex:1 1 224px}
-        .history-status{margin:0;padding:.7rem 1.25rem;color:var(--muted);font:400 13px/1.4 var(--font-data);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;border-bottom:1px solid var(--border)}
-        @media(max-width:35rem){.history-filters > div{flex:1 1 8rem;min-width:0}.history-filters .history-search{flex-basis:100%}.history-list th,.history-list td{padding-inline:.85rem}}
-        td.history-input{min-width:208px;max-width:420px;white-space:normal;overflow-wrap:anywhere}
-        td.history-input code{display:block;margin-top:4px;color:var(--muted);font-family:var(--font-data);font-size:12px}
-        .history-sub{display:block;margin-top:4px;color:var(--muted);font-size:12px;font-family:var(--font-data)}
-        #taskBody .btn{display:inline-flex;align-items:center;text-decoration:none;white-space:nowrap}
+        *, *::before, *::after { box-sizing: border-box; }
+        .history-page { min-height: 100dvh; font-size: 14px; line-height: 1.55; }
+        .history-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+        .history-heading > div { min-width: 0; }
+        .history-list { overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+
+        .history-button {
+            display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem;
+            min-height: 2.35rem; padding: 0.4rem 0.8rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+            background: var(--surface); color: var(--text); font: inherit; font-size: 0.82rem; font-weight: 600;
+            white-space: nowrap; cursor: pointer; transition: background-color var(--dur-fast) var(--ease);
+        }
+        .history-button:hover { background: var(--surface-hover); }
+        .history-button:disabled { opacity: 0.55; cursor: default; }
+        .history-button svg { width: 1rem; height: 1rem; flex: none; }
+
+        .history-filters {
+            display: grid; grid-template-columns: minmax(13rem, 2fr) repeat(3, minmax(0, 1fr));
+            align-items: end; gap: 0.85rem; padding: 1.1rem 1.25rem;
+        }
+        .history-filters > div { min-width: 0; }
+        .history-filters label { display: block; margin-bottom: 0.32rem; color: var(--text-secondary); font-size: 0.76rem; font-weight: 630; }
+        .history-filters input, .history-filters select {
+            width: 100%; min-width: 0; min-height: 2.45rem; padding: 0.4rem 0.65rem;
+            border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+            background: var(--surface); color: var(--text); font: inherit; font-size: 0.85rem;
+        }
+        .history-filters input:focus, .history-filters select:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
+        .history-search-field { position: relative; display: block; color: var(--muted); }
+        .history-search-field svg { position: absolute; inset-inline-start: 0.65rem; top: 50%; width: 1rem; height: 1rem; transform: translateY(-50%); pointer-events: none; }
+        .history-search-field input { padding-inline-start: 2.05rem; }
+        .history-results-bar {
+            display: flex; justify-content: space-between; align-items: center; gap: 0.65rem; min-height: 2.45rem;
+            padding: 0.42rem 1.25rem; border-block: 1px solid var(--border); background: var(--surface-inset);
+        }
+        .history-status { margin: 0; color: var(--muted); font-size: 0.76rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+        .history-reset { padding: 0.15rem 0; border: 0; background: transparent; color: var(--accent-hover); font: inherit; font-size: 0.76rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
+        .history-reset:hover { text-decoration: underline; }
+
+        .history-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+        .history-table th, .history-table td { padding: 0.75rem 1.25rem; border-bottom: 1px solid var(--border); text-align: start; vertical-align: top; }
+        .history-table th { color: var(--muted); font-size: 0.75rem; font-weight: 630; white-space: nowrap; }
+        .history-table tbody tr:last-child td { border-bottom: 0; }
+        .history-table tbody tr:hover, .history-table tbody tr:focus-within { background: var(--surface-hover); }
+        .history-source { min-width: 7rem; }
+        .history-source-name, .history-input-title { font-weight: 630; }
+        .history-input { width: 47%; overflow-wrap: anywhere; }
+        .history-input code, .history-sub, .history-date { color: var(--muted); }
+        .history-input code, .history-sub { display: block; margin-top: 0.23rem; font-size: 0.72rem; }
+        .history-input code { font-family: var(--font-data); }
+        .history-date { font-size: 0.76rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .history-tags { display: flex; flex-wrap: wrap; gap: 0.22rem 0.5rem; margin-top: 0.28rem; }
+        .meta-tag { color: var(--muted); font: 0.69rem/1.45 var(--font-data); }
+        .meta-tag.protected { color: var(--accent-hover); }
+        .history-table .history-action { text-align: end; }
+        .history-link { display: inline-block; color: var(--accent-hover); font-size: 0.8rem; font-weight: 630; text-decoration: none; white-space: nowrap; }
+        .history-link:hover { text-decoration: underline; text-underline-offset: 0.2em; }
+
+        .pill { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.12rem 0.45rem; border-radius: var(--radius-xs); background: var(--surface-inset); color: var(--text-secondary); font-size: 0.72rem; font-weight: 570; white-space: nowrap; }
+        .pill::before { content: ""; width: 0.34rem; height: 0.34rem; border-radius: 50%; background: currentColor; flex: none; }
+        .pill.running, .pill.queued, .pill.pending, .pill.stopping { background: var(--accent-light); color: var(--accent-hover); }
+        .pill.done, .pill.passed { background: var(--success-bg); color: var(--success); }
+        .pill.partial { background: var(--warn-bg); color: var(--warn); }
+        .pill.failed, .pill.interrupted { background: var(--danger-bg); color: var(--danger); }
+
+        .history-empty { display: grid; justify-items: center; padding: clamp(2.35rem, 6vw, 4.1rem) 1.1rem; text-align: center; }
+        .history-empty svg { width: 1.55rem; height: 1.55rem; margin-bottom: 0.6rem; color: var(--muted); }
+        .history-empty h2 { margin: 0; font-size: 0.97rem; font-weight: 650; }
+        .history-empty p { margin: 0.28rem 0 0; color: var(--muted); font-size: 0.8rem; }
+
+        @media (max-width: 60rem) {
+            .history-table th, .history-table td { padding-inline: 0.8rem; }
+        }
+        @media (max-width: 48rem) {
+            .history-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.65rem; padding: 0.9rem; }
+            .history-search { grid-column: 1 / -1; }
+            .history-results-bar { padding-inline: 0.9rem; }
+            .history-table, .history-table tbody { display: block; }
+            .history-table thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
+            .history-table tbody tr {
+                display: grid; grid-template-columns: minmax(0, 1fr) auto;
+                align-items: start; gap: 0.42rem 0.6rem; padding: 0.85rem 0.9rem; border-bottom: 1px solid var(--border);
+            }
+            .history-table tbody tr:last-child { border: 0; }
+            .history-table td { min-width: 0; padding: 0; border: 0; }
+            .history-source { grid-area: 1 / 1; }
+            .history-state { grid-area: 1 / 2; }
+            .history-input { grid-area: 2 / 1 / 3 / 3; width: auto; }
+            .history-date { grid-area: 3 / 1; }
+            .history-table .history-action { grid-area: 3 / 2; }
+        }
     </style>
     <script src="/static/workbench-navigation.js" defer></script>
 </head>
 <body class="workbench-tool-page history-page">
   <!-- workbench-header -->
     <main id="main" class="container" tabindex="-1">
-        <header class="workbench-heading">
-            <h1 class="workbench-page-title">任务记录</h1>
-            <p class="workbench-page-description">按来源、协议、状态、地址或文件检索任务并查看结果。</p>
+        <header class="workbench-heading history-heading">
+            <div>
+                <h1 class="workbench-page-title">任务记录</h1>
+                <p class="workbench-page-description">查看排障采样、离线解析与模拟器回归的本机记录。</p>
+            </div>
+            <button type="button" class="history-button" id="refresh-history">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 8a8 8 0 0 0-14-2L3 9m0-5v5h5m-4 7a8 8 0 0 0 14 2l3-3m0 5v-5h-5"/></svg>
+                刷新
+            </button>
         </header>
 
-        <section class="card history-list" aria-label="任务列表">
+        <section class="history-list" aria-label="任务列表">
             <form id="history-filters" class="history-filters" aria-label="筛选任务记录">
                 <div class="history-search">
                     <label for="history-query">搜索记录</label>
@@ -98,19 +147,22 @@
                         <option value="error">失败或部分完成</option>
                     </select>
                 </div>
-                <button type="button" class="btn secondary" id="reset-filters" hidden>重置筛选</button>
-                <button type="button" class="btn secondary" id="refresh-history">刷新</button>
             </form>
-            <p id="history-status" class="history-status" role="status">正在读取任务…</p>
-            <div class="table-wrap">
-                <table>
-                    <thead>
-                        <tr><th scope="col">来源与协议</th><th scope="col">地址或文件</th><th scope="col">状态</th><th scope="col">记录时间</th><th scope="col">操作</th></tr>
-                    </thead>
-                    <tbody id="taskBody"></tbody>
-                </table>
+            <div class="history-results-bar">
+                <p id="history-status" class="history-status" role="status">正在读取任务…</p>
+                <button type="button" class="history-reset" id="reset-filters" hidden>清除筛选</button>
             </div>
-            <p id="emptyState" class="empty" hidden></p>
+            <table id="history-table" class="history-table" role="table" aria-label="任务记录结果" hidden>
+                <thead role="rowgroup">
+                    <tr role="row"><th scope="col" role="columnheader">来源与协议</th><th scope="col" role="columnheader">地址或文件</th><th scope="col" role="columnheader">状态</th><th scope="col" role="columnheader">记录时间</th><th scope="col" role="columnheader">操作</th></tr>
+                </thead>
+                <tbody id="taskBody" role="rowgroup"></tbody>
+            </table>
+            <div id="emptyState" class="history-empty" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h9l3 3v13H6zM14 4v4h4M9 12h6m-6 4h5"/></svg>
+                <h2 id="history-empty-title"></h2>
+                <p id="history-empty-note"></p>
+            </div>
         </section>
     </main>
 
@@ -176,6 +228,7 @@
 
         function putHistoryCell(row, text, className) {
             const cell = row.insertCell();
+            cell.setAttribute('role', 'cell');
             cell.textContent = text;
             if (className) cell.className = className;
             return cell;
@@ -183,7 +236,7 @@
 
         function historyLink(label, path) {
             const link = document.createElement('a');
-            link.className = 'btn secondary';
+            link.className = 'history-link';
             link.textContent = label;
             link.href = path;
             return link;
@@ -219,13 +272,25 @@
 
                 shown++;
                 const row = tbody.insertRow();
-                const srcCell = putHistoryCell(row, historySources[kind].title);
-                if (format) appendMetaTag(srcCell, format);
-                if (kind === 'diagnostic' && task.protected) appendMetaTag(srcCell, '重要证据', 'protected');
-                if (kind === 'diagnostic' && task.mode === 'replay') appendMetaTag(srcCell, '复盘');
-                if (kind === 'offline' && task.source_type === 'local') appendMetaTag(srcCell, '本机直读');
+                row.setAttribute('role', 'row');
+                const srcCell = putHistoryCell(row, '', 'history-source');
+                const sourceName = document.createElement('span');
+                sourceName.className = 'history-source-name';
+                sourceName.textContent = historySources[kind].title;
+                srcCell.append(sourceName);
+                const tags = document.createElement('div');
+                tags.className = 'history-tags';
+                if (format) appendMetaTag(tags, format);
+                if (kind === 'diagnostic' && task.protected) appendMetaTag(tags, '重要证据', 'protected');
+                if (kind === 'diagnostic' && task.mode === 'replay') appendMetaTag(tags, '复盘');
+                if (kind === 'offline' && task.source_type === 'local') appendMetaTag(tags, '本机直读');
+                if (tags.childElementCount) srcCell.append(tags);
 
-                const context = putHistoryCell(row, input, 'history-input');
+                const context = putHistoryCell(row, '', 'history-input');
+                const inputTitle = document.createElement('span');
+                inputTitle.className = 'history-input-title';
+                inputTitle.textContent = input;
+                context.append(inputTitle);
                 if (detail) {
                     const sub = document.createElement('span');
                     sub.className = 'history-sub';
@@ -239,11 +304,11 @@
                 const status = document.createElement('span');
                 status.className = `pill${historyStates[state] ? ' ' + state : ''}`;
                 status.textContent = historyStates[state] || state || '未知';
-                row.insertCell().append(status);
+                putHistoryCell(row, '', 'history-state').append(status);
 
-                putHistoryCell(row, Number.isFinite(date) ? historyDate.format(date) : '—');
+                putHistoryCell(row, Number.isFinite(date) ? historyDate.format(date) : '—', 'history-date');
 
-                const actions = putHistoryCell(row, '', 'actions');
+                const actions = putHistoryCell(row, '', 'history-action');
                 const encodedID = encodeURIComponent(task.id);
                 if (kind === 'diagnostic') {
                     actions.append(historyLink('查看记录', '/diagnostics#' + encodedID));
@@ -255,8 +320,13 @@
             }
 
             const empty = document.getElementById('emptyState');
-            empty.textContent = historyRows.length ? '没有符合筛选条件的记录。' : '暂无历史记录。';
-            empty.hidden = shown > 0 || (historyRows.length === 0 && historyUnavailable.length > 0);
+            document.getElementById('history-table').hidden = shown === 0;
+            empty.hidden = shown > 0;
+            if (!shown) {
+                const unavailable = historyRows.length === 0 && historyUnavailable.length > 0;
+                document.getElementById('history-empty-title').textContent = unavailable ? '暂无可读取的记录' : hasFilter ? '未找到匹配的记录' : '暂无任务记录';
+                document.getElementById('history-empty-note').textContent = unavailable ? '可刷新后重试。' : hasFilter ? '试试其他关键词，或清除筛选。' : '完成采样、文件解析或场景回归后，任务会显示在这里。';
+            }
             const available = historyUnavailable.length ? ` · 暂时无法读取${historyUnavailable.join('、')}` : '';
             document.getElementById('history-status').textContent = `显示 ${shown} 条，共 ${historyRows.length} 条${available}`;
         }

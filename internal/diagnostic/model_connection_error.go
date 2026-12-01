@@ -113,6 +113,10 @@ func ModelConnectionMessage(err error) string {
 	if errors.As(err, &failure) {
 		return failure.Message()
 	}
+	var agent *acpModelError
+	if errors.As(err, &agent) {
+		return agent.message()
+	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return modelNetworkError(err, 0).Message()
 	}
