@@ -739,7 +739,7 @@
             const Hls = globalThis.Hls;
             const recovery = this.options.hlsRecovery && Hls?.isSupported();
             const abr = this.options.hlsABR && Hls?.isSupported();
-            if (!recovery && !abr && !this.options.hlsLowLatency && (video.canPlayType('application/vnd.apple.mpegurl') || video.canPlayType('application/x-mpegURL'))) {
+            if (!Hls?.isSupported() && (video.canPlayType('application/vnd.apple.mpegurl') || video.canPlayType('application/x-mpegURL'))) {
                 this.engine = 'native-hls';
                 this.releaseMedia = () => {
                     video.pause();
