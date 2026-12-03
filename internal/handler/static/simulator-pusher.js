@@ -53,6 +53,8 @@
   let serverTasks = [];
   let maxTasks = 16;
   const openLogs = new Set();
+  let pusherTasksMotionRevision = 0;
+  let pusherTasksInitialized = false;
 
   // Local browser WebRTC WHIP sessions: id -> session object
   const whipSessions = new Map();
@@ -905,6 +907,21 @@
   function renderTasks() {
     const tasks = combinedTasks();
     const activeCount = tasks.filter((t) => t.status === 'starting' || t.status === 'pushing').length;
+    const revision = ++pusherTasksMotionRevision;
+    const previousCards = [...els.taskList.querySelectorAll('.pusher-task')];
+    const previousIDs = previousCards.map(card => card.dataset.id);
+    const nextIDs = tasks.map(task => task.id);
+    const structural = pusherTasksInitialized && previousIDs.join('\0') !== nextIDs.join('\0');
+    const before = structural ? WorkbenchMotion.capture(previousCards) : [];
+    const existing = new Map(previousCards.map(card => [card.dataset.id, card]));
+    const config = WorkbenchMotion.timing(300, 200);
+    const activeElement = document.activeElement;
+    const focusedCard = activeElement.closest?.('.pusher-task');
+    const focused = focusedCard ? {
+      id: focusedCard.dataset.id,
+      action: activeElement.dataset.action,
+      log: activeElement.closest('details')?.dataset.logId,
+    } : null;
 
     els.activeSummary.textContent = `${activeCount} 路运行中 / 共 ${tasks.length} 路`;
     els.btnStopAll.disabled = activeCount === 0;
@@ -917,12 +934,16 @@
       }
     }
 
-    if (tasks.length === 0) {
-      els.taskList.innerHTML = '<p class="pusher-empty">暂无推流任务。在左侧配置目标地址和推流源即可启动，支持同时运行多路。</p>';
-      return;
-    }
+    const removed = previousCards.filter(card => !nextIDs.includes(card.dataset.id));
+    const exits = structural && !config.reduced ? removed.map(card =>
+      card.animate([{opacity: Number(getComputedStyle(card).opacity)}, {opacity: 0}], {
+        ...config,
+        duration: config.duration * .3,
+        fill: 'forwards',
+      }).finished
+    ) : [];
 
-    const html = tasks.map((t) => {
+    const cards = tasks.map((t) => {
       const isActive = t.status === 'starting' || t.status === 'pushing';
       const proto = String(t.protocol || '').toLowerCase();
       const protoTag = proto === 'rtsp' && t.rtsp_transport
@@ -938,7 +959,7 @@
       const logs = Array.isArray(t.recent_logs) ? t.recent_logs : [];
       const isOpen = openLogs.has(t.id) ? ' open' : '';
 
-      return `
+      return {id: t.id, html: `
         <article class="pusher-task" data-id="${escapeHTML(t.id)}" data-local="${t.isLocalWHIP ? '1' : '0'}">
           <div class="pusher-task-head">
             <div class="pusher-task-title">
@@ -970,10 +991,43 @@
               : `<button type="button" class="secondary" data-action="delete">移除记录</button>`}
           </div>
         </article>
-      `;
-    }).join('');
+      `};
+    });
 
-    els.taskList.innerHTML = html;
+    const commit = () => {
+      if (revision !== pusherTasksMotionRevision) return;
+      const nextCards = cards.map(({id, html}) => {
+        const template = document.createElement('template');
+        template.innerHTML = html.trim();
+        const fresh = template.content.firstElementChild;
+        const card = existing.get(id);
+        if (!card) return fresh;
+        card.replaceChildren(...fresh.childNodes);
+        return card;
+      });
+      if (tasks.length) {
+        els.taskList.replaceChildren(...nextCards);
+      } else {
+        els.taskList.innerHTML = '<p class="pusher-empty">暂无推流任务。在左侧配置目标地址和推流源即可启动，支持同时运行多路。</p>';
+      }
+      if (focused) {
+        const card = nextCards.find(candidate => candidate.dataset.id === focused.id);
+        const target = focused.action ? card?.querySelector(`[data-action="${focused.action}"]`)
+          : focused.log ? card?.querySelector(`details[data-log-id="${CSS.escape(focused.log)}"] summary`) : null;
+        (target || card?.querySelector('.pusher-task-actions button'))?.focus({preventScroll: true});
+      }
+      if (structural) {
+        WorkbenchMotion.flip(before, {mobile: 300, desktop: 200, stagger: 25, scale: false});
+        for (const card of nextCards.filter(card => !existing.has(card.dataset.id))) {
+          card.animate(config.reduced ? [{opacity: 0}, {opacity: 1}] : [
+            {opacity: 0}, {opacity: 0, offset: .5}, {opacity: 1},
+          ], config);
+        }
+      }
+      pusherTasksInitialized = true;
+    };
+    if (!exits.length) commit();
+    else Promise.allSettled(exits).then(commit);
   }
 
   els.taskList.addEventListener('toggle', (e) => {

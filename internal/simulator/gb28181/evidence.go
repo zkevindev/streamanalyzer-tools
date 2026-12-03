@@ -29,6 +29,7 @@ type SessionMark struct {
 }
 
 type SessionReport struct {
+	RTCP             *RTCPStatus    `json:"rtcp,omitempty"`
 	ID               string         `json:"id"`
 	DeviceID         string         `json:"device_id,omitempty"`
 	ChannelID        string         `json:"channel_id,omitempty"`

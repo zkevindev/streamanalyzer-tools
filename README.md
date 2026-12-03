@@ -19,6 +19,7 @@
 ### 环境要求
 
 - **Go 1.26+**（macOS / Linux 构建需要 CGO 与 `libpcap` 开发环境）
+- **前端开发**：Node.js 与 npm。全站表现层使用 BoardUI（React + Tailwind CSS v4），覆盖导航、表单、表格、统计卡、进度与主要时序图表；源码位于 `frontend/src`。修改后运行 `npm --prefix frontend ci` 和 `npm --prefix frontend run build`，产物内嵌到 Go 静态资源，不依赖外部 CDN。
 - **可选依赖**：本地安装 `ffmpeg` / `ffprobe`（放在程序同级目录、加入 `PATH`、通过 Homebrew / MacPorts 安装，或在排障工作台「FFmpeg 工具设置」中指定路径），用于卡顿片段与截图提取、源内容黑帧/冻结/静音检测、G.711 转码预览、离线无损切片及模拟器本地视频推流
 
 ### 启动 Web 服务
@@ -143,6 +144,7 @@ wails3 task package:darwin
 │   ├── pcaprtmp/         # PCAP 抓包 RTMP 会话重组
 │   ├── rtmpraw/          # RTMP 裸流解析
 │   └── simulator/        # 多协议模拟器、故障注入与场景回归引擎
+├── frontend/             # BoardUI / React / Tailwind 组件与 Vite 构建
 ├── third-party/          # 本地增强的 go-rtmp 与 go-flv
 ├── example/              # 独立命令行解析与拉流示例
 ├── docs/                 # 专题技术文档

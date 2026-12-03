@@ -9,7 +9,13 @@ tasks:
     cmds:
       - task: build:{{OS}}
 
+  build:frontend:
+    desc: Build the BoardUI workbench assets
+    cmds:
+      - npm --prefix frontend run build
+
   build:darwin:
+    deps: [build:frontend]
     env:
       CGO_ENABLED: '1'
       CGO_CFLAGS: '-mmacosx-version-min=12.0'
@@ -19,10 +25,12 @@ tasks:
       - go build -tags production -ldflags "-X streamanalyzer/internal/desktop.desktopVersion=$STREAMANALYZER_VERSION" -o build/bin/streamanalyzer ./cmd/desktop
 
   build:linux:
+    deps: [build:frontend]
     cmds:
       - go build -tags production,gtk3 -ldflags "-X streamanalyzer/internal/desktop.desktopVersion=$STREAMANALYZER_VERSION" -o build/bin/streamanalyzer ./cmd/desktop
 
   build:windows:
+    deps: [build:frontend]
     env:
       CGO_ENABLED: '0'
     cmds:

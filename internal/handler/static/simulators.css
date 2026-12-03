@@ -367,6 +367,7 @@ details[open] > summary .event-summary::before { content: "▾ "; }
 }
 
 .simulator-page .page-heading > div { min-width: 0; }
+.simulator-page .page-heading h1 { view-transition-name: workbench-page-title; }
 .simulator-page fieldset { min-width: 0; }
 .simulator-page .sim-controls { margin-top: 1rem; }
 .simulator-page form fieldset > .sim-fields + .sim-fields { margin-top: 0.9rem; }

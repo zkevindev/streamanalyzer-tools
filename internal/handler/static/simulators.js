@@ -13,7 +13,7 @@ const mediaTransports = { udp: 'UDP', 'tcp-active': 'TCP（设备主动连接）
 const audioLabels = { g711a: 'G.711 A-law', g711u: 'G.711 μ-law', none: '仅视频' };
 const videoFile = el('video-file');
 const directions = { in: '收到', out: '发送', system: '事件' };
-const numberFields = ['platform_port', 'local_port', 'heartbeat_seconds', 'device_count', 'channels_per_device', 'register_interval_ms'];
+const numberFields = ['platform_port', 'local_port', 'heartbeat_seconds', 'device_count', 'channels_per_device', 'register_interval_ms', 'nat_switch_ms', 'register_timeout_ms', 'register_retry_ms'];
 const devicePicker = el('device-picker');
 const channelPicker = el('channel-picker');
 
@@ -31,6 +31,7 @@ let loaded = false;
 let busy = false;
 let generation = 0;
 let pollError = false;
+let eventsMotionRevision = 0;
 
 async function request(path = '', body, query = '') {
   const options = { cache: 'no-store' };
@@ -66,6 +67,7 @@ function updateButtons() {
   el('recording-config').hidden = videoFile.files.length === 0;
   el('clear-video').hidden = videoFile.files.length === 0 || active;
   el('start').disabled = busy || active || !loaded;
+  el('start-live').disabled = busy || active || !loaded;
   el('stop').disabled = busy || !active;
   el('switch-channel-state').disabled = busy || !active || selectedStatus?.state !== 'registered' ||
     selectedStatus?.device_id !== devicePicker.value || selectedStatus?.channel_id !== channelPicker.value;
@@ -133,10 +135,24 @@ function render(status) {
   }
   el('media-state').textContent = status.channel_id && !status.channel_online ? '通道离线' : mediaLabel;
   el('rtp-packets').textContent = status.rtp_packets.toLocaleString('zh-CN');
+  const rtcp = status.rtcp;
+  el('rtcp-feedback').textContent = rtcp ? [
+    `SR ${rtcp.sender_reports || 0}`,
+    `RR ${rtcp.receiver_reports || 0}`,
+    `PLI ${rtcp.picture_loss || 0}`,
+    `丢包 ${rtcp.lost || 0}`,
+    `Jitter ${Number(rtcp.jitter_ms || 0).toFixed(2)} ms`,
+    `RTT ${Number(rtcp.round_trip_ms || 0).toFixed(2)} ms`,
+  ].join(' · ') : '—';
   el('device-info').hidden = !status.device_id;
   el('device-info').textContent = status.device_id ? `设备 ${status.device_id} · 通道 ${status.channel_id}` : '';
   renderSource(status);
   renderBroadcast(status.broadcast);
+  const ptz = status.ptz;
+  const events = status.device_events || [];
+  const latest = events.at(-1);
+  el('device-event-status').textContent = latest ? `${latest.kind} · ${latest.channel_id} · ${latest.description || `${latest.longitude}, ${latest.latitude}`} · 共 ${events.length} 条 · 抓拍 ${status.snapshots || 0} 次` : '尚无设备事件';
+  el('ptz-status').textContent = ptz ? `Pan ${ptz.pan.toFixed(2)} · Tilt ${ptz.tilt.toFixed(2)} · Zoom ${ptz.zoom.toFixed(2)} · 命令 ${ptz.commands} · 预置位 ${(ptz.presets || []).join(' / ') || '无'}${ptz.moving ? ' · ' + ptz.moving : ''}` : '尚未控制';
   const route = [
     mediaTransports[status.media_transport],
     status.media_local && `本机 ${status.media_local}`,
@@ -242,7 +258,7 @@ function renderSource(status) {
     : source.video_mode === 'transcode' ? `${source.video_codec?.toUpperCase() || '源视频'} 转 H.264` : 'H.264';
   const filename = source.filename || '内置测试画面';
   el('media-source').hidden = !source.video_mode;
-  el('media-source').textContent = `${filename} · ${output} · ${audioLabels[source.audio_codec] || ''}`;
+  el('media-source').textContent = `${filename} · ${output} · ${audioLabels[source.audio_codec] || ''}${source.reconnects ? ` · 重连 ${source.reconnects} 次` : ''}`;
   const records = status.recordings || (status.recording ? [status.recording] : []);
   const record = records[0];
   const windowLabel = el('recording-window');
@@ -258,43 +274,67 @@ function renderSource(status) {
 function renderEvents(items) {
   el('empty-events').hidden = items.length > 0;
   el('export-trace').hidden = items.length === 0;
+  const rows = [...events.children];
   const retained = new Set(items.map((item) => String(item.id)));
-  for (const row of [...events.children]) {
-    if (!retained.has(row.dataset.id)) row.remove();
-  }
   const latest = Number(events.firstElementChild?.dataset.id || 0);
-  for (const item of items) {
-    if (item.id <= latest) continue;
-    const row = document.createElement('li');
-    row.dataset.id = item.id;
-    const timestamp = document.createElement('time');
-    timestamp.className = 'event-time';
-    timestamp.dateTime = item.time;
-    timestamp.textContent = new Date(item.time).toLocaleTimeString('zh-CN', { hour12: false });
-    const direction = document.createElement('span');
-    direction.className = 'status event-direction';
-    direction.dataset.direction = item.direction;
-    direction.textContent = directions[item.direction] || item.direction;
-    const summary = document.createElement('span');
-    summary.className = 'event-summary';
-    summary.textContent = item.summary;
-    if (item.packet) {
-      const details = document.createElement('details');
-      const heading = document.createElement('summary');
-      const packet = document.createElement('pre');
-      packet.className = 'event-packet';
-      packet.textContent = item.packet;
-      heading.append(timestamp, direction, summary);
-      details.append(heading, packet);
-      row.append(details);
-    } else {
-      const heading = document.createElement('div');
-      heading.className = 'event-row';
-      heading.append(timestamp, direction, summary);
-      row.append(heading);
+  const incoming = items.filter((item) => item.id > latest);
+  const removed = rows.filter((row) => !retained.has(row.dataset.id));
+  if (!incoming.length && !removed.length) return;
+  const revision = ++eventsMotionRevision;
+  const before = WorkbenchMotion.capture(rows);
+  const config = WorkbenchMotion.timing(300, 200);
+  const exits = config.reduced ? [] : removed.map((row) =>
+    row.animate([{opacity: Number(getComputedStyle(row).opacity)}, {opacity: 0}], {
+      ...config,
+      duration: config.duration * .3,
+      fill: 'forwards',
+    }).finished
+  );
+  const commit = () => {
+    if (revision !== eventsMotionRevision) return;
+    for (const row of removed) row.remove();
+    const added = [];
+    for (const item of incoming) {
+      const row = document.createElement('li');
+      row.dataset.id = item.id;
+      const timestamp = document.createElement('time');
+      timestamp.className = 'event-time';
+      timestamp.dateTime = item.time;
+      timestamp.textContent = new Date(item.time).toLocaleTimeString('zh-CN', { hour12: false });
+      const direction = document.createElement('span');
+      direction.className = 'status event-direction';
+      direction.dataset.direction = item.direction;
+      direction.textContent = directions[item.direction] || item.direction;
+      const summary = document.createElement('span');
+      summary.className = 'event-summary';
+      summary.textContent = item.summary;
+      if (item.packet) {
+        const details = document.createElement('details');
+        const heading = document.createElement('summary');
+        const packet = document.createElement('pre');
+        packet.className = 'event-packet';
+        packet.textContent = item.packet;
+        heading.append(timestamp, direction, summary);
+        details.append(heading, packet);
+        row.append(details);
+      } else {
+        const heading = document.createElement('div');
+        heading.className = 'event-row';
+        heading.append(timestamp, direction, summary);
+        row.append(heading);
+      }
+      events.prepend(row);
+      added.push(row);
     }
-    events.prepend(row);
-  }
+    WorkbenchMotion.flip(before, {mobile: 300, desktop: 200, stagger: 25, scale: false});
+    for (const row of added) {
+      row.animate(config.reduced ? [{opacity: 0}, {opacity: 1}] : [
+        {opacity: 0}, {opacity: 0, offset: .5}, {opacity: 1},
+      ], config);
+    }
+  };
+  if (!exits.length) commit();
+  else Promise.allSettled(exits).then(commit);
 }
 
 async function refresh() {
@@ -342,11 +382,14 @@ async function change(path, body) {
   busy = true;
   pollError = false;
   if (path === '/start-file') el('start').textContent = '正在准备视频…';
+  if (path === '/start-live') el('start-live').textContent = '正在连接实时源…';
   updateButtons();
   notice();
   try {
     const status = await request(path, body, path === '/stop' ? selectionQuery() : '');
     if (path === '/start' || path === '/start-file') {
+      eventsMotionRevision++;
+      WorkbenchMotion.capture([...events.children]);
       events.replaceChildren();
       el('password').value = '';
     }
@@ -356,8 +399,51 @@ async function change(path, body) {
   } finally {
     busy = false;
     el('start').textContent = '启动模拟设备';
+    el('start-live').textContent = '连接实时源并注册';
     updateButtons();
   }
+}
+
+for (const [id, kind] of [['trigger-alarm', 'alarm'], ['report-position', 'position']]) {
+  el(id).addEventListener('click', () => {
+    void change('/events', {
+      device_id: selectedStatus?.device_id,
+      channel_id: selectedStatus?.channel_id,
+      kind,
+      description: el('event-description').value,
+      longitude: Number(el('event-longitude').value),
+      latitude: Number(el('event-latitude').value),
+    });
+  });
+}
+let snapshotURL = '';
+el('capture-snapshot').addEventListener('click', async () => {
+  const query = new URLSearchParams({device_id: selectedStatus?.device_id || '', channel_id: selectedStatus?.channel_id || ''});
+  try {
+    const response = await fetch('/api/simulators/gb28181/snapshot?' + query);
+    if (!response.ok) throw new Error('抓拍失败');
+    const image = await response.blob();
+    if (snapshotURL) URL.revokeObjectURL(snapshotURL);
+    snapshotURL = URL.createObjectURL(image);
+    el('gb-snapshot').src = snapshotURL;
+    el('gb-snapshot').hidden = false;
+    await refresh();
+  } catch (error) {
+    notice(error.message);
+  }
+});
+
+for (const button of document.querySelectorAll('[data-ptz], [data-preset]')) {
+  button.addEventListener('click', () => {
+    const action = button.dataset.ptz || button.dataset.preset;
+    void change('/ptz', {
+      device_id: selectedStatus?.device_id,
+      channel_id: selectedStatus?.channel_id,
+      action,
+      speed: Number(el('ptz-speed').value),
+      ...(button.dataset.preset ? { preset: Number(el('ptz-preset').value) } : {}),
+    });
+  });
 }
 
 el('switch-channel-state').addEventListener('click', () => {
@@ -368,12 +454,17 @@ el('switch-channel-state').addEventListener('click', () => {
   });
 });
 
-form.addEventListener('submit', (event) => {
-  event.preventDefault();
+function startConfiguredSource(live) {
   const config = Object.fromEntries(new FormData(form));
   for (const name of numberFields) config[name] = Number(config[name]);
   config.capture_rtp = el('capture-rtp').checked;
   config.voice = el('voice-enabled').checked;
+  config.tls_insecure = el('tls-insecure').checked;
+  if (config.sip_transport !== 'tls') {
+    delete config.tls_ca_pem;
+    delete config.tls_server_name;
+    config.tls_insecure = false;
+  }
   const faults = {
     silence_after_ms: Number(el('fault-silence').value),
     first_delay_ms: Number(el('fault-delay').value), start_ms: Number(el('fault-start').value),
@@ -383,6 +474,17 @@ form.addEventListener('submit', (event) => {
   };
   if (faults.silence_after_ms || faults.first_delay_ms || faults.timestamp_jump_ms || faults.drop_every || faults.reorder_every || faults.mute_audio) {
     config.faults = faults;
+  }
+  if (live) {
+    const source = el('live-url').value.trim();
+    if (!source) {
+      notice('请输入 RTSP、RTMP 或 SRT 实时源地址。');
+      el('live-url').focus();
+      return;
+    }
+    config.live_url = source;
+    void change('/start-live', config);
+    return;
   }
   const file = videoFile.files[0];
   if (!file) {
@@ -401,7 +503,16 @@ form.addEventListener('submit', (event) => {
   body.append('config', JSON.stringify(config));
   body.append('video', file);
   void change('/start-file', body);
+}
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  startConfiguredSource(false);
 });
+el('start-live').addEventListener('click', () => startConfiguredSource(true));
+el('sip-transport').addEventListener('change', () => {
+  el('tls-config').hidden = el('sip-transport').value !== 'tls';
+});
+el('tls-config').hidden = true;
 videoFile.addEventListener('change', () => { updateButtons(); });
 el('clear-video').addEventListener('click', () => {
   videoFile.value = '';

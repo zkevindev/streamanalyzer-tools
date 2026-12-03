@@ -8,6 +8,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -101,6 +102,7 @@ func deviceSpecs(cfg Config) ([]deviceSpec, error) {
 }
 
 type fleet struct {
+	cascade      *cascadeLink
 	devices      []*device
 	done         chan struct{}
 	mediaSlots   chan struct{}
@@ -199,6 +201,39 @@ func (m *Manager) StartFile(ctx context.Context, cfg Config, name string, input 
 	return nil
 }
 
+func (m *Manager) StartLive(ctx context.Context, cfg Config, rawURL string) error {
+	specs, err := deviceSpecs(cfg)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	if err := m.available(); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	m.preparing = true
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.preparing = false
+		m.mu.Unlock()
+	}()
+	media, err := prepareLiveMedia(ctx, rawURL, specs[0].config.AudioCodec)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.start(specs, media)
+	return nil
+}
+
 // available and start are called with m.mu held.
 func (m *Manager) available() error {
 	if m.closed {
@@ -210,8 +245,11 @@ func (m *Manager) available() error {
 	return nil
 }
 
-func (m *Manager) start(specs []deviceSpec, file *localMedia) {
+func (m *Manager) start(specs []deviceSpec, file *localMedia, links ...*cascadeLink) {
 	f := &fleet{done: make(chan struct{}), mediaSlots: make(chan struct{}, maxConcurrentMedia)}
+	if len(links) > 0 {
+		f.cascade = links[0]
+	}
 	source := SourceInfo{VideoMode: "builtin", VideoCodec: "h264", OutputCodec: "h264", AudioCodec: "none"}
 	if specs[0].config.Voice {
 		source.AudioCodec = "g711a"
@@ -227,6 +265,7 @@ func (m *Manager) start(specs []deviceSpec, file *localMedia) {
 			state = "queued"
 		}
 		d := &device{
+			cascade:  f.cascade,
 			outputID: spec.outputID, voice: BroadcastStatus{OutputID: spec.outputID, State: "idle"},
 			cfg: cfg, ctx: ctx, cancel: cancel, done: make(chan struct{}), file: file, fleet: f,
 			channels: spec.channels, offline: make(map[string]bool), media: make(map[string]*mediaSession), channelStatus: make(map[string]*MediaStatus, len(spec.channels)),
@@ -300,6 +339,14 @@ func (m *Manager) StatusFor(deviceID, channelID string) (Status, bool) {
 			LocalAddress: d.status.LocalAddress, Error: d.status.Error, ChannelCount: len(d.channels), ActiveMedia: playing})
 		if d == selected {
 			result = d.status
+			ptz := d.ptz.snapshot()
+			result.PTZ = &ptz
+			if d.file != nil {
+				result.MediaSource.Reconnects = d.file.reconnects.Load()
+				if detail, ok := d.file.lastError.Load().(string); ok {
+					result.MediaSource.Error = detail
+				}
+			}
 			result.Recordings = slices.Clone(result.Recordings)
 			if d.outputID != "" {
 				voice := d.voice
@@ -309,7 +356,14 @@ func (m *Manager) StatusFor(deviceID, channelID string) (Status, bool) {
 			result.ChannelOnline = !d.offline[channelID]
 			if d.flow != nil && d.flow.ctx.Err() == nil {
 				d.flow.pruneCatalog(time.Now())
-				result.CatalogSubscriptions = len(d.flow.catalog)
+				result.CatalogSubscriptions = 0
+				for _, sub := range d.flow.catalog {
+					if strings.Split(sub.event, ";")[0] == "Catalog" {
+						result.CatalogSubscriptions++
+					} else {
+						result.EventSubscriptions++
+					}
+				}
 			}
 			result.Events = append([]Event{}, d.status.Events...)
 			for _, id := range d.channels {

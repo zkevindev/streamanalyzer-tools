@@ -88,6 +88,7 @@ func parsePlaybackOffset(value string, limit time.Duration) (time.Duration, erro
 }
 
 type playbackSession struct {
+	download bool
 	window   recordingWindow
 	commands chan playbackCommand
 }
@@ -96,6 +97,9 @@ func (p *playbackSession) run(ctx context.Context, file *localMedia, send func(m
 	parts := p.window.parts
 	var nextParts []recordingPart
 	scale := 1.0
+	if p.download {
+		scale = 16
+	}
 	paused := false
 	var output int64
 	var sent bool

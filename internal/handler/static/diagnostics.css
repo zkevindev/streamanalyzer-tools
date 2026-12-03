@@ -57,6 +57,7 @@ p { margin: 0; }
     background: var(--surface-inset);
 }
 .panel-body { padding: 1.25rem; }
+#capture-workbench, #onvif-discovery, #capture-panel, #evidence-import-panel, #diagnostics-title, #onvif-title { transform-origin: top left; }
 
 label {
   display: block;
@@ -570,6 +571,8 @@ button[type="submit"].secondary:hover {
 .stall-next-checks, .stall-assessment-limitations { padding-left: 20px; }
 
 #report { margin-top: 16px; }
+#result-heading, #summary, #report { transform-origin: top left; }
+#diagnostics-title, #onvif-title { view-transition-name: workbench-page-title; }
 
 /* Telemetry Metrics Strip */
 .metrics {

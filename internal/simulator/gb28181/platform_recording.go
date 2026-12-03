@@ -56,8 +56,8 @@ func (p *platform) queryRecording(cfg PreviewConfig, peer netip.AddrPort, playba
 	from.Params.Add("tag", sip.GenerateTagN(16))
 	req.AppendHeader(from)
 	req.AppendHeader(sip.NewHeader("Content-Type", manscdp))
-	req.SetBody(fmt.Appendf(nil, "%s<Query><CmdType>RecordInfo</CmdType><SN>%d</SN><DeviceID>%s</DeviceID><StartTime>%s</StartTime><EndTime>%s</EndTime><Secrecy>0</Secrecy><Type>all</Type></Query>",
-		xml.Header, playback.sn, cfg.ChannelID, cfg.Recording.Start.Local().Format(recordTimeLayout), cfg.Recording.End.Local().Format(recordTimeLayout)))
+	req.SetBody(fmt.Appendf(nil, "%s<Query><CmdType>RecordInfo</CmdType><SN>%d</SN><DeviceID>%s</DeviceID><StartTime>%s</StartTime><EndTime>%s</EndTime><Secrecy>0</Secrecy><Type>%s</Type></Query>",
+		xml.Header, playback.sn, cfg.ChannelID, cfg.Recording.Start.Local().Format(recordTimeLayout), cfg.Recording.End.Local().Format(recordTimeLayout), cfg.RecordType))
 	p.mark(result, "record_info", "")
 	ctx, cancel := context.WithTimeout(p.ctx, 4*time.Second)
 	defer cancel()

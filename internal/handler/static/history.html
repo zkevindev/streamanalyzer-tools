@@ -98,6 +98,7 @@
             .history-table .history-action { grid-area: 3 / 2; }
         }
     </style>
+    <script src="/static/workbench-motion.js"></script>
     <script src="/static/workbench-navigation.js" defer></script>
 </head>
 <body class="workbench-tool-page history-page">
@@ -117,8 +118,8 @@
         <section class="history-list" aria-label="任务列表">
             <form id="history-filters" class="history-filters" aria-label="筛选任务记录">
                 <div class="history-search">
-                    <label for="history-query">搜索记录</label>
-                    <span class="history-search-field">
+                    <div id="boardui-history-search"></div>
+                    <span class="history-search-field" hidden>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
                         <input type="search" id="history-query" placeholder="地址、文件名、协议或任务 ID">
                     </span>
@@ -185,6 +186,7 @@
         let historyRows = [];
         let historyUnavailable = [];
         let historyRequest = 0;
+        let historyMotionRevision = 0;
 
         function readableAddress(value) {
             if (!value) return '—';
@@ -255,80 +257,108 @@
             const filter = document.getElementById('history-state').value;
             const query = document.getElementById('history-query').value.trim().toLowerCase();
             const hasFilter = source !== 'all' || protocol !== 'all' || filter !== 'all' || Boolean(query);
-            document.getElementById('reset-filters').hidden = !hasFilter;
-
-            const tbody = document.getElementById('taskBody');
-            tbody.replaceChildren();
-            let shown = 0;
-
-            for (const {kind, task, date, input, format, detail} of historyRows) {
+            const matches = historyRows.filter(({kind, task, input, format, detail}) => {
                 const state = task.status || '';
-                if (source !== 'all' && source !== kind) continue;
-                if (protocol !== 'all' && format !== protocol) continue;
-                if (filter === 'active' && !historyActive.has(state)) continue;
-                if (filter === 'finished' && historyActive.has(state)) continue;
-                if (filter === 'error' && !historyErrors.has(state)) continue;
-                if (query && !`${input} ${task.id} ${format} ${detail}`.toLowerCase().includes(query)) continue;
+                if (source !== 'all' && source !== kind) return false;
+                if (protocol !== 'all' && format !== protocol) return false;
+                if (filter === 'active' && !historyActive.has(state)) return false;
+                if (filter === 'finished' && historyActive.has(state)) return false;
+                if (filter === 'error' && !historyErrors.has(state)) return false;
+                return !query || `${input} ${task.id} ${format} ${detail}`.toLowerCase().includes(query);
+            });
+            const revision = ++historyMotionRevision;
+            const tbody = document.getElementById('taskBody');
+            const previousRows = [...tbody.rows];
+            const before = WorkbenchMotion.capture(previousRows);
+            const existing = new Map(previousRows.map(row => [row.dataset.taskKey, row]));
+            const visibleKeys = new Set(matches.map(({kind, task}) => `${kind}:${task.id}`));
+            const config = WorkbenchMotion.timing(300, 200);
+            const exits = config.reduced ? [] : previousRows.filter(row => !visibleKeys.has(row.dataset.taskKey)).map(row =>
+                row.animate([{opacity: 1}, {opacity: 0}], {...config, duration: config.duration * .3, fill: 'forwards'}).finished
+            );
 
-                shown++;
-                const row = tbody.insertRow();
-                row.setAttribute('role', 'row');
-                const srcCell = putHistoryCell(row, '', 'history-source');
-                const sourceName = document.createElement('span');
-                sourceName.className = 'history-source-name';
-                sourceName.textContent = historySources[kind].title;
-                srcCell.append(sourceName);
-                const tags = document.createElement('div');
-                tags.className = 'history-tags';
-                if (format) appendMetaTag(tags, format);
-                if (kind === 'diagnostic' && task.protected) appendMetaTag(tags, '重要证据', 'protected');
-                if (kind === 'diagnostic' && task.mode === 'replay') appendMetaTag(tags, '复盘');
-                if (kind === 'offline' && task.source_type === 'local') appendMetaTag(tags, '本机直读');
-                if (tags.childElementCount) srcCell.append(tags);
+            function commit() {
+                if (revision !== historyMotionRevision) return;
+                const nextRows = matches.map(({kind, task, date, input, format, detail}) => {
+                    const key = `${kind}:${task.id}`;
+                    const state = task.status || '';
+                    const fresh = document.createElement('tr');
+                    fresh.dataset.taskKey = key;
+                    fresh.setAttribute('role', 'row');
+                    const srcCell = putHistoryCell(fresh, '', 'history-source');
+                    const sourceName = document.createElement('span');
+                    sourceName.className = 'history-source-name';
+                    sourceName.textContent = historySources[kind].title;
+                    srcCell.append(sourceName);
+                    const tags = document.createElement('div');
+                    tags.className = 'history-tags';
+                    if (format) appendMetaTag(tags, format);
+                    if (kind === 'diagnostic' && task.protected) appendMetaTag(tags, '重要证据', 'protected');
+                    if (kind === 'diagnostic' && task.mode === 'replay') appendMetaTag(tags, '复盘');
+                    if (kind === 'offline' && task.source_type === 'local') appendMetaTag(tags, '本机直读');
+                    if (tags.childElementCount) srcCell.append(tags);
 
-                const context = putHistoryCell(row, '', 'history-input');
-                const inputTitle = document.createElement('span');
-                inputTitle.className = 'history-input-title';
-                inputTitle.textContent = input;
-                context.append(inputTitle);
-                if (detail) {
-                    const sub = document.createElement('span');
-                    sub.className = 'history-sub';
-                    sub.textContent = detail;
-                    context.append(sub);
+                    const context = putHistoryCell(fresh, '', 'history-input');
+                    const inputTitle = document.createElement('span');
+                    inputTitle.className = 'history-input-title';
+                    inputTitle.textContent = input;
+                    context.append(inputTitle);
+                    if (detail) {
+                        const sub = document.createElement('span');
+                        sub.className = 'history-sub';
+                        sub.textContent = detail;
+                        context.append(sub);
+                    }
+                    const id = document.createElement('code');
+                    id.textContent = task.id;
+                    context.append(id);
+
+                    const status = document.createElement('span');
+                    status.className = `pill${historyStates[state] ? ' ' + state : ''}`;
+                    status.textContent = historyStates[state] || state || '未知';
+                    putHistoryCell(fresh, '', 'history-state').append(status);
+                    putHistoryCell(fresh, Number.isFinite(date) ? historyDate.format(date) : '—', 'history-date');
+
+                    const actions = putHistoryCell(fresh, '', 'history-action');
+                    const encodedID = encodeURIComponent(task.id);
+                    if (kind === 'diagnostic') {
+                        actions.append(historyLink('查看记录', '/diagnostics#' + encodedID));
+                    } else if (kind === 'offline') {
+                        actions.append(historyLink('查看解析', '/offline?task=' + encodedID));
+                    } else if (kind === 'simulator') {
+                        actions.append(historyLink('查看回归', '/simulators/scenarios#run-' + encodedID));
+                    }
+                    const row = existing.get(key);
+                    if (row) {
+                        row.replaceChildren(...fresh.childNodes);
+                        return row;
+                    }
+                    return fresh;
+                });
+                tbody.replaceChildren(...nextRows);
+                WorkbenchMotion.flip(before, {mobile: 300, desktop: 200, stagger: 25, scale: false});
+                for (const row of nextRows) {
+                    if (existing.has(row.dataset.taskKey)) continue;
+                    row.animate(config.reduced ? [{opacity: 0}, {opacity: 1}] : [
+                        {opacity: 0}, {opacity: 0, offset: .5}, {opacity: 1},
+                    ], config);
                 }
-                const id = document.createElement('code');
-                id.textContent = task.id;
-                context.append(id);
-
-                const status = document.createElement('span');
-                status.className = `pill${historyStates[state] ? ' ' + state : ''}`;
-                status.textContent = historyStates[state] || state || '未知';
-                putHistoryCell(row, '', 'history-state').append(status);
-
-                putHistoryCell(row, Number.isFinite(date) ? historyDate.format(date) : '—', 'history-date');
-
-                const actions = putHistoryCell(row, '', 'history-action');
-                const encodedID = encodeURIComponent(task.id);
-                if (kind === 'diagnostic') {
-                    actions.append(historyLink('查看记录', '/diagnostics#' + encodedID));
-                } else if (kind === 'offline') {
-                    actions.append(historyLink('查看解析', '/offline?task=' + encodedID));
-                } else if (kind === 'simulator') {
-                    actions.append(historyLink('查看回归', '/simulators/scenarios#run-' + encodedID));
+                document.getElementById('reset-filters').hidden = !hasFilter;
+                const empty = document.getElementById('emptyState');
+                document.getElementById('history-table').hidden = matches.length === 0;
+                empty.hidden = matches.length > 0;
+                if (!matches.length) {
+                    const unavailable = historyRows.length === 0 && historyUnavailable.length > 0;
+                    document.getElementById('history-empty-title').textContent = unavailable ? '暂无可读取的记录' : hasFilter ? '未找到匹配的记录' : '暂无任务记录';
+                    document.getElementById('history-empty-note').textContent = unavailable ? '可刷新后重试。' : hasFilter ? '试试其他关键词，或清除筛选。' : '完成采样、文件解析或场景回归后，任务会显示在这里。';
+                    WorkbenchMotion.fade(empty, true, {mobile: 300, desktop: 200});
                 }
+                const available = historyUnavailable.length ? ` · 暂时无法读取${historyUnavailable.join('、')}` : '';
+                document.getElementById('history-status').textContent = `显示 ${matches.length} 条，共 ${historyRows.length} 条${available}`;
             }
 
-            const empty = document.getElementById('emptyState');
-            document.getElementById('history-table').hidden = shown === 0;
-            empty.hidden = shown > 0;
-            if (!shown) {
-                const unavailable = historyRows.length === 0 && historyUnavailable.length > 0;
-                document.getElementById('history-empty-title').textContent = unavailable ? '暂无可读取的记录' : hasFilter ? '未找到匹配的记录' : '暂无任务记录';
-                document.getElementById('history-empty-note').textContent = unavailable ? '可刷新后重试。' : hasFilter ? '试试其他关键词，或清除筛选。' : '完成采样、文件解析或场景回归后，任务会显示在这里。';
-            }
-            const available = historyUnavailable.length ? ` · 暂时无法读取${historyUnavailable.join('、')}` : '';
-            document.getElementById('history-status').textContent = `显示 ${shown} 条，共 ${historyRows.length} 条${available}`;
+            if (exits.length) Promise.allSettled(exits).then(commit);
+            else commit();
         }
 
         async function loadAllTasks() {
@@ -376,6 +406,7 @@
             document.getElementById('history-state').value = 'all';
             document.getElementById('history-query').value = '';
             showHistory();
+            window.dispatchEvent(new Event('workbench-history-search-reset'));
         });
         document.getElementById('refresh-history').addEventListener('click', loadAllTasks);
         loadAllTasks();

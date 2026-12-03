@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="/static/workbench-theme.css">
     <link rel="stylesheet" href="/static/diagnostics.css">
     <link rel="stylesheet" href="/static/onvif-discovery.css">
+    <script src="/static/workbench-motion.js"></script>
     <script src="/static/opus-webm.js" defer></script>
     <script src="/static/mpegts.js" defer></script>
     <script src="/static/hls.min.js" defer></script>
@@ -23,7 +24,7 @@
     <div id="capture-workbench">
     <header class="page-heading">
         <div>
-            <h1 id="diagnostics-title">流媒体排障</h1>
+            <h1 id="diagnostics-title" tabindex="-1">流媒体排障</h1>
             <p id="capture-duration-hint" class="muted">采样 1–300 秒 · 单次原始流上限 128 MiB</p>
             <p id="review-description" class="muted" hidden>导入证据包，校验文件并重新生成排障报告。</p>
         </div>
@@ -208,7 +209,7 @@
         </section>
         <section class="panel result" aria-labelledby="result-heading">
             <div class="panel-heading">
-                <h2 id="result-heading">采样结果</h2>
+                <h2 id="result-heading" tabindex="-1">采样结果</h2>
                 <button type="button" id="stop" class="secondary" hidden>停止采样</button>
             </div>
             <div class="panel-body">

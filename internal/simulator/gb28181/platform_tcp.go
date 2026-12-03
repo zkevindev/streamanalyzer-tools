@@ -2,6 +2,7 @@ package gb28181
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -21,15 +22,35 @@ type platformListener struct {
 
 func (p *platform) listen() (platformListener, netip.AddrPort, error) {
 	ip := net.ParseIP(p.cfg.IP)
-	if p.cfg.SIPTransport == "tcp" {
-		conn, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: ip, Port: p.cfg.Port})
+	network := "udp4"
+	if ip.To4() == nil {
+		network = "udp6"
+	}
+	if p.cfg.SIPTransport != "udp" {
+		streamNetwork := "tcp4"
+		if network == "udp6" {
+			streamNetwork = "tcp6"
+		}
+		conn, err := net.ListenTCP(streamNetwork, &net.TCPAddr{IP: ip, Port: p.cfg.Port})
 		if err != nil {
 			return platformListener{}, netip.AddrPort{}, err
 		}
 		wire := &platformTCPListener{TCPListener: conn, forget: p.forget, peers: make(map[netip.AddrPort]*platformTCPConn)}
-		return platformListener{Close: wire.Close, serve: func(s *sipgo.Server) error { return s.ServeTCP(wire) }, interrupt: wire.interruptPeer}, ipv4Endpoint(conn.Addr().(*net.TCPAddr).AddrPort()), nil
+		listener := platformListener{Close: wire.Close, interrupt: wire.interruptPeer}
+		listener.serve = func(s *sipgo.Server) error { return s.ServeTCP(wire) }
+		if p.cfg.SIPTransport == "tls" {
+			certificate, err := tls.X509KeyPair([]byte(p.cfg.TLSCertificatePEM), []byte(p.cfg.TLSKeyPEM))
+			if err != nil {
+				_ = conn.Close()
+				return platformListener{}, netip.AddrPort{}, fmt.Errorf("SIP TLS 证书或私钥无效：%w", err)
+			}
+			listener.serve = func(s *sipgo.Server) error {
+				return s.ServeTLS(tls.NewListener(wire, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}))
+			}
+		}
+		return listener, ipv4Endpoint(conn.Addr().(*net.TCPAddr).AddrPort()), nil
 	}
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip, Port: p.cfg.Port})
+	conn, err := net.ListenUDP(network, &net.UDPAddr{IP: ip, Port: p.cfg.Port})
 	if err != nil {
 		return platformListener{}, netip.AddrPort{}, err
 	}
@@ -97,14 +118,22 @@ func openPreviewMedia(ip netip.Addr, role mediaTransport) (previewMedia, error) 
 	case mediaTCPActive:
 		return previewMedia{port: 9}, nil
 	case mediaTCPPassive:
-		tcp, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: ip.AsSlice()})
+		network := "tcp4"
+		if ip.Is6() {
+			network = "tcp6"
+		}
+		tcp, err := net.ListenTCP(network, &net.TCPAddr{IP: ip.AsSlice()})
 		if err != nil {
 			return previewMedia{}, err
 		}
 		addr := tcp.Addr().(*net.TCPAddr)
 		return previewMedia{tcp: tcp, port: addr.Port, address: addr.String()}, nil
 	default:
-		udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip.AsSlice()})
+		network := "udp4"
+		if ip.Is6() {
+			network = "udp6"
+		}
+		udp, err := net.ListenUDP(network, &net.UDPAddr{IP: ip.AsSlice()})
 		if err != nil {
 			return previewMedia{}, err
 		}
@@ -132,7 +161,11 @@ func (p *platform) connectPreview(ctx context.Context, m previewMedia, cfg Previ
 			return nil, fmt.Errorf("SDP TCP 对端 %s 与已注册设备地址不匹配", answer.target.Addr())
 		}
 		dialer := net.Dialer{LocalAddr: &net.TCPAddr{IP: p.local.Addr().AsSlice()}}
-		return dialer.DialContext(ctx, "tcp4", answer.target.String())
+		network := "tcp4"
+		if answer.target.Addr().Is6() {
+			network = "tcp6"
+		}
+		return dialer.DialContext(ctx, network, answer.target.String())
 	}
 	deadline, _ := ctx.Deadline()
 	m.tcp.SetDeadline(deadline)

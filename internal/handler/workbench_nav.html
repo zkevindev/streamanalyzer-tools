@@ -19,10 +19,12 @@
         模型设置
       </button>
       {{- end}}
-      <button type="button" class="workbench-setting" id="theme-toggle" aria-pressed="false" title="切换浅色 / 暗夜示波器主题">暗夜示波器</button>
+      <button type="button" class="workbench-setting" id="theme-toggle" aria-pressed="false" title="切换浅色 / 暗夜示波器主题" hidden>暗夜示波器</button>
+      <span id="boardui-theme-toggle"></span>
     </div>
   </div>
 </header>
+<script type="module" src="/static/boardui/workbench.js"></script>
 {{- end}}
 
 {{define "icon-home"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>{{end}}

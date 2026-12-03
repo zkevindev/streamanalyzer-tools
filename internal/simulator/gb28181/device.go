@@ -16,6 +16,9 @@ import (
 )
 
 type device struct {
+	cascade       *cascadeLink
+	ptz           ptzState
+	registerMu    sync.Mutex
 	silenceUsed   atomic.Bool
 	outputID      string
 	broadcast     *broadcastSession
@@ -69,19 +72,20 @@ func (d *device) run(delay time.Duration) {
 
 func (d *device) serve() error {
 	ctx, cancel := context.WithTimeout(d.ctx, 5*time.Second)
-	ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", d.cfg.PlatformHost)
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", strings.Trim(d.cfg.PlatformHost, "[]"))
 	cancel()
 	if err != nil {
-		return fmt.Errorf("解析平台 IPv4 地址失败：%w", err)
+		return fmt.Errorf("解析平台 IP 地址失败：%w", err)
 	}
 	for _, ip := range ips {
 		if unicastIP(ip) {
-			d.platform = netip.AddrPortFrom(netip.AddrFrom4([4]byte(ip.To4())), uint16(d.cfg.PlatformPort))
+			address, _ := netip.AddrFromSlice(ip)
+			d.platform = netip.AddrPortFrom(address.Unmap(), uint16(d.cfg.PlatformPort))
 			break
 		}
 	}
 	if !d.platform.IsValid() {
-		return fmt.Errorf("平台地址必须解析为单播 IPv4 地址")
+		return fmt.Errorf("平台地址必须解析为单播 IPv4 或 IPv6 地址")
 	}
 	d.callID, d.fromTag = sip.GenerateTagN(24), sip.GenerateTagN(16)
 
@@ -141,14 +145,20 @@ func (d *device) request(method sip.RequestMethod, body []byte) *sip.Request {
 func (d *device) contact(flow *sipFlow) *sip.ContactHeader {
 	address := sip.Uri{Scheme: "sip", User: d.cfg.DeviceID,
 		Host: flow.local.Addr().String(), Port: int(flow.local.Port())}
-	if d.cfg.SIPTransport == "tcp" {
-		address.UriParams.Add("transport", "tcp")
+	if d.cfg.SIPTransport != "udp" {
+		address.UriParams.Add("transport", d.cfg.SIPTransport)
 	}
 	return &sip.ContactHeader{Address: address}
 }
 
+func (d *device) registrationExpires() int {
+	return defaultExpires
+}
+
 func (d *device) register(parent context.Context, flow *sipFlow, expires int) (int, error) {
-	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	d.registerMu.Lock()
+	defer d.registerMu.Unlock()
+	ctx, cancel := context.WithTimeout(parent, time.Duration(d.cfg.RegisterTimeoutMS)*time.Millisecond)
 	defer cancel()
 	action := "注册"
 	if expires == 0 {
@@ -221,8 +231,8 @@ func (d *device) keepRegistered(flow *sipFlow, expires int) error {
 			if failures < 3 {
 				continue
 			}
-			if d.cfg.SIPTransport == "tcp" {
-				return fmt.Errorf("连续三次 SIP TCP 心跳失败")
+			if d.cfg.SIPTransport != "udp" {
+				return fmt.Errorf("连续三次 SIP %s 心跳失败", strings.ToUpper(d.cfg.SIPTransport))
 			}
 			d.state("retrying", "连续三次心跳失败，正在重新注册")
 			d.closeMedia()
@@ -243,7 +253,7 @@ func (d *device) keepRegistered(flow *sipFlow, expires int) error {
 			select {
 			case <-flow.ctx.Done():
 				return flow.ctx.Err()
-			case <-time.After(5 * time.Second):
+			case <-time.After(time.Duration(d.cfg.RegisterRetryMS) * time.Millisecond):
 			}
 		}
 	}
