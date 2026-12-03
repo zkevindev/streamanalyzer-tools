@@ -2,6 +2,8 @@ package gb28181
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -29,21 +31,38 @@ func (d *device) serveSIPFlow() (bool, error) {
 	defer cancel()
 	flow := &sipFlow{ctx: ctx, registered: make(chan struct{}), catalog: make(map[string]*catalogSubscription), catalogJobs: make(chan catalogJob, 64)}
 
+	proxy, err := d.startNAT(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		if proxy != nil {
+			proxy.close()
+		}
+	}()
+	var tlsConfig *tls.Config
+	if d.cfg.SIPTransport == "tls" {
+		tlsConfig, err = d.tlsConfig()
+		if err != nil {
+			return false, err
+		}
+	}
 	options := []sipgo.UserAgentOption{
 		sipgo.WithUserAgent("Stream Analyzer"), sipgo.WithUserAgentHostname(d.cfg.Domain),
 	}
-	if d.cfg.SIPTransport == "tcp" {
+	if d.cfg.SIPTransport != "udp" {
+		stream := &sip.TransportTCP{WriteTimeout: 3 * time.Second, DialerCreate: func(net.Addr) net.Dialer {
+			return net.Dialer{Control: refuseSIPRedial}
+		}}
+		transports := sip.TransportsConfig{TCP: stream}
+		if tlsConfig != nil {
+			transports = sip.TransportsConfig{TLS: &sip.TransportTLS{TransportTCP: stream}}
+			options = append(options, sipgo.WithUserAgenTLSConfig(tlsConfig))
+		}
 		options = append(options,
 			sipgo.WithUserAgentTransactionLayerOptions(sip.WithTransactionLayerTerminateOnConnClose()),
 			sipgo.WithUserAgentTransportLayerOptions(
-				sip.WithTransportLayerTransports(sip.TransportsConfig{TCP: &sip.TransportTCP{
-					WriteTimeout: 3 * time.Second,
-					// The simulator owns connection establishment. A transaction
-					// must not silently dial a new flow after the current one closes.
-					DialerCreate: func(net.Addr) net.Dialer {
-						return net.Dialer{Control: refuseSIPRedial}
-					},
-				}}),
+				sip.WithTransportLayerTransports(transports),
 				func(layer *sip.TransportLayer) {
 					// Observe framed messages before transaction handlers can modify them.
 					layer.OnMessage(func(msg sip.Message) {
@@ -67,15 +86,32 @@ func (d *device) serveSIPFlow() (bool, error) {
 	var stop func() error
 	var ready <-chan struct{}
 	var disconnected <-chan struct{}
-	if d.cfg.SIPTransport == "tcp" {
+	if d.cfg.SIPTransport != "udp" {
 		dialer := net.Dialer{Timeout: 5 * time.Second,
 			LocalAddr: &net.TCPAddr{IP: net.ParseIP(d.cfg.LocalIP), Port: d.cfg.LocalPort}}
-		conn, err := dialer.DialContext(ctx, "tcp4", d.platform.String())
-		if err != nil {
-			return false, fmt.Errorf("连接 SIP TCP 平台 %s 失败：%w", d.platform, err)
+		network := "tcp4"
+		if d.platform.Addr().Is6() {
+			network = "tcp6"
 		}
-		wire := &tcpSIPWire{TCPConn: conn.(*net.TCPConn), device: d, ready: make(chan struct{}), done: make(chan struct{})}
-		start = func() error { return server.ServeTCP(wire) }
+		conn, err := dialer.DialContext(ctx, network, d.platform.String())
+		if err != nil {
+			return false, fmt.Errorf("连接 SIP %s 平台 %s 失败：%w", strings.ToUpper(d.cfg.SIPTransport), d.platform, err)
+		}
+		if tlsConfig != nil {
+			tlsConn := tls.Client(conn, tlsConfig)
+			if err := tlsConn.HandshakeContext(ctx); err != nil {
+				_ = conn.Close()
+				return false, fmt.Errorf("SIP TLS 握手失败：%w", err)
+			}
+			conn = tlsConn
+		}
+		wire := &tcpSIPWire{Conn: conn, device: d, ready: make(chan struct{}), done: make(chan struct{})}
+		start = func() error {
+			if tlsConfig != nil {
+				return server.ServeTLS(wire)
+			}
+			return server.ServeTCP(wire)
+		}
 		stop, ready, disconnected = wire.Close, wire.ready, wire.done
 		flow.local = wire.LocalAddr().(*net.TCPAddr).AddrPort()
 	} else {
@@ -135,6 +171,7 @@ func (d *device) serveSIPFlow() (bool, error) {
 	d.mu.Unlock()
 	d.state("registered", "")
 	close(flow.registered)
+	d.workers.Go(func() { d.reRegisterOnNATSwitch(proxy, flow) })
 	d.log("system", "设备已注册", "")
 	err = d.keepRegistered(flow, expires)
 	cancel()
@@ -167,19 +204,38 @@ func (d *device) serveSIPFlow() (bool, error) {
 func (d *device) openSIPUDP() (*udpSIPWire, error) {
 	localIP := net.ParseIP(d.cfg.LocalIP)
 	platform := net.UDPAddrFromAddrPort(d.platform)
+	network := "udp4"
+	if d.platform.Addr().Is6() {
+		network = "udp6"
+	}
 	if localIP == nil {
-		probe, err := net.DialUDP("udp4", nil, platform)
+		probe, err := net.DialUDP(network, nil, platform)
 		if err != nil {
 			return nil, fmt.Errorf("无法确定到平台的本机地址：%w", err)
 		}
 		localIP = probe.LocalAddr().(*net.UDPAddr).IP
 		probe.Close()
 	}
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: localIP, Port: d.cfg.LocalPort})
+	conn, err := net.ListenUDP(network, &net.UDPAddr{IP: localIP, Port: d.cfg.LocalPort})
 	if err != nil {
 		return nil, fmt.Errorf("绑定本机 SIP 地址失败：%w", err)
 	}
 	return &udpSIPWire{UDPConn: conn, device: d, platform: platform.IP, ready: make(chan struct{})}, nil
+}
+
+func (d *device) tlsConfig() (*tls.Config, error) {
+	config := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: d.cfg.TLSServerName, InsecureSkipVerify: d.cfg.TLSInsecure}
+	if config.ServerName == "" {
+		config.ServerName = strings.Trim(d.cfg.PlatformHost, "[]")
+	}
+	if pem := strings.TrimSpace(d.cfg.TLSCAPEM); pem != "" {
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM([]byte(pem)) {
+			return nil, errors.New("SIP TLS CA 证书格式无效")
+		}
+		config.RootCAs = roots
+	}
+	return config, nil
 }
 
 func (f *sipFlow) awaitRegistration() {
@@ -203,7 +259,7 @@ func refuseSIPRedial(_, _ string, _ syscall.RawConn) error {
 // tcpSIPWire supplies the device's already-dialed stream to sipgo's TCP server.
 // This puts both SIP clients and server transactions on the same connection.
 type tcpSIPWire struct {
-	*net.TCPConn
+	net.Conn
 	device   *device
 	accepted bool
 	ready    chan struct{}
@@ -225,7 +281,7 @@ func (w *tcpSIPWire) Accept() (net.Conn, error) {
 }
 
 func (w *tcpSIPWire) Read(p []byte) (int, error) {
-	n, err := w.TCPConn.Read(p)
+	n, err := w.Conn.Read(p)
 	if err != nil {
 		w.once.Do(func() { close(w.done) })
 	}
@@ -233,7 +289,7 @@ func (w *tcpSIPWire) Read(p []byte) (int, error) {
 }
 
 func (w *tcpSIPWire) Write(p []byte) (int, error) {
-	n, err := w.TCPConn.Write(p)
+	n, err := w.Conn.Write(p)
 	if err != nil {
 		w.Close()
 	} else if n == len(p) && n > 4 {
@@ -244,5 +300,5 @@ func (w *tcpSIPWire) Write(p []byte) (int, error) {
 
 func (w *tcpSIPWire) Close() error {
 	w.once.Do(func() { close(w.done) })
-	return w.TCPConn.Close()
+	return w.Conn.Close()
 }

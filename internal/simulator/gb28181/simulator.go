@@ -21,31 +21,48 @@ var (
 )
 
 type Config struct {
-	Voice              bool         `json:"voice,omitempty"`
-	PlatformHost       string       `json:"platform_host"`
-	PlatformPort       int          `json:"platform_port"`
-	SIPTransport       string       `json:"sip_transport,omitempty"`
-	PlatformID         string       `json:"platform_id"`
-	Domain             string       `json:"domain"`
-	DeviceID           string       `json:"device_id"`
-	DeviceCount        int          `json:"device_count,omitempty"`
-	ChannelsPerDevice  int          `json:"channels_per_device,omitempty"`
-	RegisterIntervalMS int          `json:"register_interval_ms,omitempty"`
-	ChannelID          string       `json:"channel_id"`
-	Username           string       `json:"username"`
-	Password           string       `json:"password"`
-	LocalIP            string       `json:"local_ip"`
-	LocalPort          int          `json:"local_port"`
-	Heartbeat          int          `json:"heartbeat_seconds"`
-	Faults             *FaultConfig `json:"faults,omitempty"`
-	CaptureRTP         bool         `json:"capture_rtp,omitempty"`
-	RecordingCount     int          `json:"recording_count,omitempty"`
-	RecordingGap       int          `json:"recording_gap_seconds,omitempty"`
-	RecordingStart     string       `json:"recording_start,omitempty"`
-	AudioCodec         string       `json:"audio_codec,omitempty"`
+	TLSCAPEM             string       `json:"tls_ca_pem,omitempty"`
+	TLSServerName        string       `json:"tls_server_name,omitempty"`
+	TLSInsecure          bool         `json:"tls_insecure,omitempty"`
+	CompatibilityProfile string       `json:"compatibility_profile,omitempty"`
+	LiveURL              string       `json:"live_url,omitempty"`
+	NATSwitchMS          int          `json:"nat_switch_ms,omitempty"`
+	RegisterTimeoutMS    int          `json:"register_timeout_ms,omitempty"`
+	RegisterRetryMS      int          `json:"register_retry_ms,omitempty"`
+	Voice                bool         `json:"voice,omitempty"`
+	PlatformHost         string       `json:"platform_host"`
+	PlatformPort         int          `json:"platform_port"`
+	SIPTransport         string       `json:"sip_transport,omitempty"`
+	PlatformID           string       `json:"platform_id"`
+	Domain               string       `json:"domain"`
+	DeviceID             string       `json:"device_id"`
+	DeviceCount          int          `json:"device_count,omitempty"`
+	ChannelsPerDevice    int          `json:"channels_per_device,omitempty"`
+	RegisterIntervalMS   int          `json:"register_interval_ms,omitempty"`
+	ChannelID            string       `json:"channel_id"`
+	Username             string       `json:"username"`
+	Password             string       `json:"password"`
+	LocalIP              string       `json:"local_ip"`
+	LocalPort            int          `json:"local_port"`
+	Heartbeat            int          `json:"heartbeat_seconds"`
+	Faults               *FaultConfig `json:"faults,omitempty"`
+	CaptureRTP           bool         `json:"capture_rtp,omitempty"`
+	RecordingCount       int          `json:"recording_count,omitempty"`
+	RecordingGap         int          `json:"recording_gap_seconds,omitempty"`
+	RecordingType        string       `json:"recording_type,omitempty"`
+	RecordingStart       string       `json:"recording_start,omitempty"`
+	AudioCodec           string       `json:"audio_codec,omitempty"`
 }
 
 func (c *Config) validate() error {
+	if c.CompatibilityProfile == "" {
+		c.CompatibilityProfile = "generic"
+	}
+	switch c.CompatibilityProfile {
+	case "generic", "easygbs", "legacy":
+	default:
+		return errors.New("兼容配置应为 generic、easygbs 或 legacy")
+	}
 	c.PlatformHost = strings.TrimSpace(c.PlatformHost)
 	c.PlatformID = strings.TrimSpace(c.PlatformID)
 	c.DeviceID = strings.TrimSpace(c.DeviceID)
@@ -54,6 +71,14 @@ func (c *Config) validate() error {
 	c.LocalIP = strings.TrimSpace(c.LocalIP)
 	c.Username = strings.TrimSpace(c.Username)
 	c.RecordingStart = strings.TrimSpace(c.RecordingStart)
+	if c.RecordingType == "" {
+		c.RecordingType = "time"
+	}
+	switch c.RecordingType {
+	case "time", "alarm", "manual":
+	default:
+		return errors.New("录像类型应为 time、alarm 或 manual")
+	}
 	if c.RecordingCount < 0 || c.RecordingCount > 8 || c.RecordingGap < 0 || c.RecordingGap > 3600 {
 		return errors.New("录像段数应为 1–8，录像间隔应为 0–3600 秒")
 	}
@@ -61,12 +86,12 @@ func (c *Config) validate() error {
 	switch c.SIPTransport {
 	case "":
 		c.SIPTransport = "udp"
-	case "udp", "tcp":
+	case "udp", "tcp", "tls":
 	default:
-		return errors.New("SIP 信令传输请选择 UDP 或 TCP")
+		return errors.New("SIP 信令传输请选择 UDP、TCP 或 TLS")
 	}
-	if !hostName.MatchString(c.PlatformHost) || c.PlatformPort < 1 || c.PlatformPort > 65535 {
-		return errors.New("请输入有效的平台 IPv4 地址或主机名及 SIP 端口")
+	if net.ParseIP(strings.Trim(c.PlatformHost, "[]")) == nil && !hostName.MatchString(c.PlatformHost) || c.PlatformPort < 1 || c.PlatformPort > 65535 {
+		return errors.New("请输入有效的平台 IPv4、IPv6 地址或主机名及 SIP 端口")
 	}
 	if !digits20.MatchString(c.PlatformID) || !digits20.MatchString(c.DeviceID) || !digits20.MatchString(c.ChannelID) {
 		return errors.New("平台、设备与通道国标编号均需为 20 位数字")
@@ -81,7 +106,7 @@ func (c *Config) validate() error {
 		return errors.New("SIP 域应为数字域或有效的域名")
 	}
 	if c.LocalIP != "" && !unicastIP(net.ParseIP(c.LocalIP)) {
-		return errors.New("本机 SIP 地址需为单播 IPv4 地址")
+		return errors.New("本机 SIP 地址需为单播 IPv4 或 IPv6 地址")
 	}
 	if c.LocalPort < 0 || c.LocalPort > 65535 {
 		return errors.New("本机 SIP 端口应为 0–65535")
@@ -96,6 +121,24 @@ func (c *Config) validate() error {
 			return err
 		}
 	}
+	if c.RegisterTimeoutMS == 0 {
+		c.RegisterTimeoutMS = 5000
+	}
+	if c.RegisterRetryMS == 0 {
+		c.RegisterRetryMS = 5000
+	}
+	if c.RegisterTimeoutMS < 100 || c.RegisterTimeoutMS > 30000 || c.RegisterRetryMS < 100 || c.RegisterRetryMS > 30000 {
+		return errors.New("注册超时与重试间隔应为 100–30000 毫秒")
+	}
+	if c.NATSwitchMS != 0 && c.NATSwitchMS < 100 || c.NATSwitchMS > 60000 {
+		return errors.New("NAT 源端口切换时间应为 0 或 100–60000 毫秒")
+	}
+	if c.TLSInsecure && c.SIPTransport != "tls" {
+		return errors.New("跳过证书校验仅可用于 SIP TLS")
+	}
+	if c.NATSwitchMS > 0 && c.SIPTransport != "udp" {
+		return errors.New("NAT 源端口切换仅支持 SIP UDP")
+	}
 	if c.Heartbeat == 0 {
 		c.Heartbeat = 60
 	}
@@ -106,7 +149,7 @@ func (c *Config) validate() error {
 }
 
 func unicastIP(ip net.IP) bool {
-	return ip.To4() != nil && (ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast())
+	return ip.To16() != nil && (ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast())
 }
 
 type Event struct {
@@ -122,6 +165,7 @@ type Event struct {
 }
 
 type MediaStatus struct {
+	RTCP           *RTCPStatus    `json:"rtcp,omitempty"`
 	MediaState     string         `json:"media_state"`
 	MediaTransport mediaTransport `json:"media_transport,omitempty"`
 	MediaLocal     string         `json:"media_local,omitempty"`
@@ -133,8 +177,13 @@ type MediaStatus struct {
 }
 
 type Status struct {
+	LastSnapshot         time.Time        `json:"last_snapshot,omitzero"`
+	PTZ                  *PTZStatus       `json:"ptz,omitempty"`
 	Broadcast            *BroadcastStatus `json:"broadcast,omitempty"`
 	ChannelOnline        bool             `json:"channel_online"`
+	DeviceEvents         []DeviceEvent    `json:"device_events,omitempty"`
+	EventSubscriptions   int              `json:"event_subscriptions,omitempty"`
+	Snapshots            uint64           `json:"snapshots,omitempty"`
 	CatalogSubscriptions int              `json:"catalog_subscriptions"`
 	MediaStatus
 	State        string          `json:"state"`

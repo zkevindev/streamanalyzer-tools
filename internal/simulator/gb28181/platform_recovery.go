@@ -58,7 +58,7 @@ type recoveryCatalog struct {
 func (p *platform) runRecovery(cfg PreviewConfig, first *PlatformPreview, media previewMedia, peer netip.AddrPort, result *PlatformRecovery) {
 	if cfg.Recovery == recoveryMedia {
 		cfg.watchMedia = true
-		p.runPreview(cfg, first, media, peer, nil)
+		p.runPreview(p.ctx, cfg, first, media, peer, nil)
 		if first.State != "media_timeout" {
 			p.finishRecovery(result, errors.New("未在已收到关键帧的会话中观测到 RTP 超时"))
 			return
@@ -73,7 +73,7 @@ func (p *platform) runRecovery(cfg PreviewConfig, first *PlatformPreview, media 
 		return
 	}
 	started := false
-	p.runPreview(cfg, first, media, peer, func() bool {
+	p.runPreview(p.ctx, cfg, first, media, peer, func() bool {
 		p.mu.Lock()
 		if p.peer != peer || !time.Now().Before(p.expires) {
 			p.mu.Unlock()
@@ -124,7 +124,7 @@ func (p *platform) recoverPreview(ctx context.Context, cfg PreviewConfig, peer n
 	p.mu.Lock()
 	p.preview, result.State, result.CatalogAt = next, "previewing", time.Now()
 	p.mu.Unlock()
-	p.runPreview(cfg, next, nextMedia, peer, func() bool {
+	p.runPreview(p.ctx, cfg, next, nextMedia, peer, func() bool {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		result.FirstKeyframeAt = time.Now()
@@ -209,11 +209,24 @@ func (p *platform) recoveryCatalog(parent context.Context, peer netip.AddrPort, 
 // recoveryPeerMessage runs under the platform lock. An unanswered transaction
 // can retransmit several times, so count each heartbeat SN once.
 func (p *platform) recoveryPeerMessage(req *sip.Request) (ignore bool, catalog *recoveryCatalog, heartbeat *PlatformRecovery) {
-	if req.Method != sip.MESSAGE || p.recovery == nil || !p.busy {
+	if req.Method != sip.MESSAGE {
 		return false, nil, nil
 	}
 	var msg recoveryMessage
 	if xml.Unmarshal(req.Body(), &msg) != nil || msg.DeviceID != p.cfg.DeviceID {
+		return false, nil, nil
+	}
+	if query := p.catalog; query != nil && msg.XMLName.Local == "Response" && msg.Command == "Catalog" && msg.SN == query.sn {
+		if query.channel == "" {
+			return false, query, nil
+		}
+		for _, item := range msg.Items {
+			if item.ID == query.channel && strings.EqualFold(item.Status, "ON") {
+				return false, query, nil
+			}
+		}
+	}
+	if p.recovery == nil || !p.busy {
 		return false, nil, nil
 	}
 	r := p.recovery
@@ -227,13 +240,6 @@ func (p *platform) recoveryPeerMessage(req *sip.Request) (ignore bool, catalog *
 			r.IgnoredKeepalives++
 		}
 		return true, nil, nil
-	}
-	if query := p.catalog; query != nil && msg.XMLName.Local == "Response" && msg.Command == "Catalog" && msg.SN == query.sn {
-		for _, item := range msg.Items {
-			if item.ID == query.channel && strings.EqualFold(item.Status, "ON") {
-				return false, query, nil
-			}
-		}
 	}
 	return false, nil, nil
 }

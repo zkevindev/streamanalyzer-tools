@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/static/workbench-theme.css">
   <link rel="stylesheet" href="/static/diagnostics.css">
   <link rel="stylesheet" href="/static/simulators.css">
+  <script src="/static/workbench-motion.js"></script>
   <script src="/static/simulator-gb-platform.js" defer></script>
   <script src="/static/workbench-navigation.js" defer></script>
 </head>
@@ -26,14 +27,29 @@
           <form id="start-form">
             <fieldset id="platform-config" disabled>
               <div class="sim-fields">
-                <div><label for="ip">本机 IPv4</label><input id="ip" name="ip" value="127.0.0.1" required></div>
+                <div><label for="ip">本机 IPv4 / IPv6</label><input id="ip" name="ip" value="127.0.0.1" required></div>
                 <div><label for="port">SIP 端口</label><input id="port" name="port" type="number" min="0" max="65535" value="0"></div>
-                <div><label for="sip-transport">SIP 传输</label><select id="sip-transport" name="sip_transport"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div>
+                <div><label for="sip-transport">SIP 传输</label><select id="sip-transport" name="sip_transport"><option value="udp">UDP</option><option value="tcp">TCP</option><option value="tls">TLS</option></select></div>
                 <div><label for="platform-id">平台编号</label><input id="platform-id" name="platform_id" pattern="[0-9]{20}" value="34020000002000000001" required></div>
                 <div><label for="device-id">设备编号</label><input id="device-id" name="device_id" pattern="[0-9]{20}" value="34020000001320000001" required></div>
               </div>
               <label for="extra-devices">其他设备编号</label>
               <textarea id="extra-devices" rows="2" maxlength="336" placeholder="每行一个 20 位设备编号"></textarea>
+              <div class="sim-fields">
+                <div><label for="auth-username">Digest 用户名</label><input id="auth-username" name="auth_username" maxlength="128" placeholder="默认使用设备编号"></div>
+                <div><label for="auth-password">Digest 密码</label><input id="auth-password" name="auth_password" type="password" maxlength="1024" placeholder="留空不校验"></div>
+                <div><label for="challenge-delay-ms">挑战延迟（ms）</label><input id="challenge-delay-ms" name="challenge_delay_ms" type="number" min="0" max="30000" value="0"></div>
+                <div><label for="drop-register">丢弃前 N 次注册</label><input id="drop-register" name="drop_register" type="number" min="0" max="16" value="0"></div>
+              </div>
+              <label class="sim-check"><input id="allow-nat-rebind" name="allow_nat_rebind" type="checkbox"> 允许同一设备 NAT 源地址重绑定</label>
+              <details class="sim-advanced" id="platform-tls-config">
+                <summary>SIP TLS 监听证书</summary>
+                <label for="tls-certificate-pem">服务器证书（PEM）</label>
+                <textarea id="tls-certificate-pem" name="tls_certificate_pem" rows="4"></textarea>
+                <label for="tls-key-pem">服务器私钥（PEM）</label>
+                <textarea id="tls-key-pem" name="tls_key_pem" rows="4"></textarea>
+                <p class="muted field-hint">TLS 1.2 及以上；证书仅用于本次本地监听，不会持久化。</p>
+              </details>
             </fieldset>
             <div class="sim-controls"><button id="start" disabled>启动平台</button><button type="button" id="stop" class="secondary" disabled>停止平台</button></div>
           </form>
@@ -52,17 +68,56 @@
                 <div><label for="media-transport">点播媒体传输</label><select id="media-transport" name="media_transport"><option value="udp">UDP</option><option value="tcp-active">TCP（平台主动连接）</option><option value="tcp-passive">TCP（平台等待连入）</option></select></div>
                 <div><label for="recovery-mode">恢复场景</label><select id="recovery-mode" name="recovery"><option value="">常规点播</option><option value="media_rtp_timeout">在线断流后恢复点播</option><option value="sip_tcp_disconnect" data-transport="tcp">收到关键帧后断开 SIP TCP</option><option value="udp_keepalive_timeout" data-transport="udp">收到关键帧后忽略 UDP 心跳</option></select></div>
                 <div><label for="window">观测窗口（毫秒）</label><input id="window" name="window_ms" type="number" min="500" max="15000" value="4000" required></div>
+                <div><label for="compatibility-profile">国标兼容配置</label><select id="compatibility-profile" name="compatibility_profile"><option value="generic">通用 GB28181 / EasyGBS</option><option value="legacy">Legacy（静态 PS / TCP 别名）</option></select></div>
               </div>
-              <label class="sim-check"><input id="recording-mode" type="checkbox"> 检索指定时段并回放录像</label>
+              <label class="sim-check"><input id="recording-mode" type="checkbox"> 检索指定时段并回放或下载录像</label>
+              <div class="sim-fields" id="recording-options">
+                <div><label for="record-type">录像类型</label><select id="record-type"><option value="all">全部类型</option><option value="time">时间录像</option><option value="alarm">报警录像</option><option value="manual">手动录像</option></select></div>
+                <div><label for="download-offset">下载偏移（秒）</label><input id="download-offset" type="number" min="0" step="0.001" value="0"></div>
+              </div>
+              <label class="sim-check"><input id="download-mode" type="checkbox"> 使用 Download 模式下载并校验 SHA-256</label>
               <div class="sim-fields" id="recording-range" hidden>
                 <div><label for="recording-start">录像开始（本地时间）</label><input id="recording-start" type="datetime-local" step="1"></div>
                 <div><label for="recording-end">录像结束（本地时间）</label><input id="recording-end" type="datetime-local" step="1"></div>
               </div>
               <p id="recovery-hint" class="muted field-hint" hidden>UDP 场景使用 5 秒设备心跳，最多等待 30 秒重新注册。</p>
+              <label class="sim-check"><input id="request-pli" type="checkbox"> 收到 RTP 后发送 RTCP PLI 请求关键帧</label>
               <label class="sim-check"><input id="skip-ack" type="checkbox"> 观测窗口内暂缓 ACK</label>
               <label id="skip-connect-control" class="sim-check" hidden><input id="skip-connect" type="checkbox"> 观测窗口内暂缓平台侧 TCP 建连</label>
               <div class="sim-controls"><button id="preview-submit">点播并收流</button></div>
+              <div class="sim-fields">
+                <div><label for="event-kind">设备事件订阅</label><select id="event-kind"><option value="alarm">告警 Alarm</option><option value="position">位置 Position</option></select></div>
+                <div class="actions"><button type="button" id="subscribe-events" class="secondary">订阅所选通道事件</button></div>
+              </div>
+              <div class="sim-controls"><button type="button" id="query-catalog" class="secondary">查询所选设备目录</button></div>
+              <ul id="catalog-list" class="session-timeline" hidden></ul>
+              <p id="event-status" class="muted field-hint" role="status">尚未收到设备通知</p>
             </fieldset>
+          </form>
+          <form id="cascade-form" aria-labelledby="cascade-title">
+            <details class="sim-advanced">
+              <summary id="cascade-title">向上级平台级联</summary>
+              <fieldset id="cascade-config" disabled>
+                <div class="sim-fields">
+                  <div><label for="upper-host">上级 SIP 地址</label><input id="upper-host" name="upper_host" value="127.0.0.1" required></div>
+                  <div><label for="upper-port">上级 SIP 端口</label><input id="upper-port" name="upper_port" type="number" min="1" max="65535" value="5060" required></div>
+                  <div><label for="upper-platform-id">上级平台编号</label><input id="upper-platform-id" name="upper_platform_id" pattern="[0-9]{20}" value="34020000002000000003" required></div>
+                  <div><label for="cascade-transport">级联 SIP 传输</label><select id="cascade-transport" name="sip_transport"><option value="udp">UDP</option><option value="tcp">TCP</option><option value="tls">TLS</option></select></div>
+                  <div><label for="cascade-username">上级鉴权用户名</label><input id="cascade-username" name="username" maxlength="128" placeholder="默认使用本平台编号"></div>
+                  <div><label for="cascade-password">上级鉴权密码</label><input id="cascade-password" name="password" type="password" maxlength="1024"></div>
+                </div>
+                <label for="cascade-channels">转发通道（每行：下级设备编号 通道编号）</label>
+                <textarea id="cascade-channels" rows="3" required>34020000001320000001 34020000001320000002</textarea>
+                <details class="sim-advanced" id="cascade-tls-config">
+                  <summary>上级 TLS 证书校验</summary>
+                  <div><label for="cascade-tls-server-name">TLS 证书主机名</label><input id="cascade-tls-server-name" name="tls_server_name" maxlength="253"></div>
+                  <label for="cascade-tls-ca-pem">上级测试 CA 证书（PEM）</label><textarea id="cascade-tls-ca-pem" name="tls_ca_pem" rows="3"></textarea>
+                  <label class="sim-check"><input id="cascade-tls-insecure" type="checkbox"> 跳过上级证书校验（仅用于受控测试环境）</label>
+                </details>
+              </fieldset>
+              <div class="sim-controls"><button id="start-cascade" disabled>启动级联</button><button type="button" id="stop-cascade" class="secondary" disabled>停止级联</button></div>
+              <p id="cascade-status" class="muted field-hint" role="status">本平台可作为下级，注册到上级并转发目录、事件与 RTP。</p>
+            </details>
           </form>
         </div>
       </section>
@@ -86,6 +141,7 @@
             <div><dt>收到 RTP</dt><dd id="rtp">0</dd></div>
             <div><dt>完整 PS 单元</dt><dd id="ps">0</dd></div>
             <div><dt>关键帧</dt><dd id="keys">0</dd></div>
+            <div><dt>RTCP RR / PLI</dt><dd id="rtcp">0 / 0</dd></div>
           </dl>
           <p id="dialog-id" class="muted field-hint" hidden></p>
           <ol id="timeline" class="session-timeline" hidden></ol>

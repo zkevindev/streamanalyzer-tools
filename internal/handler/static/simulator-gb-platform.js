@@ -26,7 +26,7 @@ const stages = {
   invite: 'INVITE', invite_ok: 'INVITE 200 OK', ack: 'ACK',
   ack_withheld: '暂缓 ACK', cleanup_ack: '清理会话时补发 ACK',
   media_connect: '尝试建立媒体连接', media_connected: '媒体就绪', first_rtp: '首个 RTP',
-  media_timeout: '正在点播的会话 RTP 超时', fault_media_silent: '停止发送 RTP',
+  media_timeout: '正在点播的会话 RTP 超时', media_read_error: '媒体读取失败', fault_media_silent: '停止发送 RTP',
   fault_injected: '触发 SIP 故障', first_keyframe: '首个关键帧', bye: 'BYE', ended: '会话结束', failed: '失败',
 };
 let pending = false;
@@ -65,7 +65,7 @@ function applyRecoveryOptions() {
   el('skip-connect').disabled = Boolean(choice.value) || recording;
   el('recording-range').hidden = !recording;
   el('recording-start').required = el('recording-end').required = recording;
-  el('preview-submit').textContent = recording ? '检索并回放' : '点播并收流';
+  el('preview-submit').textContent = recording ? (el('download-mode').checked ? '检索并下载' : '检索并回放') : '点播并收流';
   const media = choice.value === 'media_rtp_timeout';
   el('window').min = media ? '8000' : '500';
   if (media && Number(el('window').value) < 8000) el('window').value = '8500';
@@ -97,7 +97,29 @@ function render() {
   el('platform-config').disabled = pending || active || !status;
   el('start').disabled = el('platform-config').disabled;
   el('stop').disabled = pending || !active;
+  const cascade = status?.cascade;
+  el('cascade-config').disabled = pending || !active || Boolean(cascade);
+  el('start-cascade').disabled = el('cascade-config').disabled;
+  el('stop-cascade').disabled = pending || !cascade;
+  el('cascade-status').textContent = cascade ? [
+    cascade.registered ? '已注册到上级' : '级联未注册',
+    cascade.upper,
+    `通道 ${cascade.channels || 0}`,
+    `中继 RTP ${cascade.relayed_rtp || 0}`,
+    `事件 ${cascade.events || 0}`,
+    cascade.error,
+  ].filter(Boolean).join(' · ') : '本平台可作为下级，注册到上级并转发目录、事件与 RTP。';
   el('preview-config').disabled = pending || !active || !deviceStatus?.peer || deviceStatus.busy;
+  const notifications = status.notifications || [];
+  const latest = notifications.at(-1);
+  el('event-status').textContent = latest ? `${latest.kind} · ${latest.channel_id} · ${latest.description || `${latest.longitude}, ${latest.latitude}`} · 共 ${notifications.length} 条` : `尚未收到设备通知 · 订阅 ${status.subscriptions || 0} 项`;
+  const catalog = deviceStatus?.catalog || [];
+  el('catalog-list').hidden = !catalog.length;
+  el('catalog-list').replaceChildren(...catalog.map(item => {
+    const row = document.createElement('li');
+    row.textContent = `${item.device_id} · ${item.name || '未命名通道'} · ${item.status || '未知'}`;
+    return row;
+  }));
   el('address').textContent = status?.address ? status.address + ' · SIP ' + status.sip_transport.toUpperCase() : '—';
   el('peer').textContent = devices.length ? devices.filter(device => device.peer).length + ' / ' + devices.length + ' · ' + (deviceStatus?.peer || '所选设备离线') : '—';
   const badge = el('result');
@@ -116,12 +138,13 @@ function render() {
   el('recovery-result').hidden = !recoveryDetails.length;
   el('recovery-result').textContent = recoveryDetails.join(' · ');
   const recording = preview?.recording;
-  el('recording-controls').hidden = !recording || preview.state !== 'receiving';
+  el('recording-controls').hidden = !recording || preview.state !== 'receiving' || Boolean(preview.download);
   el('recording-controls').disabled = pending;
-  el('recording-summary').hidden = recording?.total == null;
-  el('recording-summary').textContent = recording?.total == null ? '' :
+  el('recording-summary').hidden = recording?.total == null && !preview?.download;
+  el('recording-summary').textContent = (recording?.total == null ? '' :
     '录像目录 ' + (recording.records?.length || 0) + ' / ' + recording.total + ' 段' +
-    (recording.records?.length > 24 ? ' · 显示前 24 段，完整列表见导出证据' : '');
+    (recording.records?.length > 24 ? ' · 显示前 24 段，完整列表见导出证据' : '')) +
+    (preview?.download ? ` · 下载 ${preview.download.bytes} 字节 · 偏移 ${preview.download.offset_seconds || 0}s · 完成 ${preview.download.complete ? '是' : '否'}${preview.download.sha256 ? ' · SHA-256 ' + preview.download.sha256 : ''}` : '');
   const recordingList = el('recording-list');
   recordingList.hidden = !recording?.records?.length;
   recordingList.replaceChildren(...(recording?.records || []).slice(0, 24).map(span => {
@@ -133,6 +156,7 @@ function render() {
   el('rtp').textContent = preview?.media.packets || 0;
   el('ps').textContent = preview?.media.ps_units || 0;
   el('keys').textContent = preview?.media.keyframes || 0;
+  el('rtcp').textContent = `${preview?.rtcp?.receiver_reports || 0} / ${preview?.rtcp?.picture_loss || 0}`;
   el('detail').textContent = preview?.error || '';
   el('detail').hidden = !preview?.error;
   el('dialog-id').hidden = !preview;
@@ -191,7 +215,14 @@ el('start-form').addEventListener('submit', event => {
   event.preventDefault();
   const config = Object.fromEntries(new FormData(event.currentTarget));
   config.port = Number(config.port);
+  config.challenge_delay_ms = Number(config.challenge_delay_ms);
+  config.drop_register = Number(config.drop_register);
+  config.allow_nat_rebind = el('allow-nat-rebind').checked;
   config.device_ids = el('extra-devices').value.split(/[\s,，]+/).filter(Boolean);
+  if (config.sip_transport !== 'tls') {
+    delete config.tls_certificate_pem;
+    delete config.tls_key_pem;
+  }
   void change('/start', config);
 });
 el('preview-form').addEventListener('submit', event => {
@@ -204,17 +235,45 @@ el('preview-form').addEventListener('submit', event => {
     const end = new Date(el('recording-end').value);
     if (!(start < end)) { notice('录像开始时间必须早于结束时间。'); return; }
     config.recording = {start: start.toISOString(), end: end.toISOString()};
+    config.record_type = el('record-type').value;
+    config.download = el('download-mode').checked;
+    config.download_offset = Number(el('download-offset').value);
     delete config.recovery;
   }
+  config.request_pli = el('request-pli').checked;
   config.skip_ack = !config.recording && !config.recovery && el('skip-ack').checked;
   config.skip_connect = !config.recording && !config.recovery && config.media_transport === 'tcp-active' && el('skip-connect').checked;
   void change('/preview', config);
 });
+el('cascade-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const config = Object.fromEntries(new FormData(event.currentTarget));
+  config.upper_port = Number(config.upper_port);
+  config.tls_insecure = el('cascade-tls-insecure').checked;
+  config.channels = el('cascade-channels').value.split('\n').map(line => line.trim().split(/[\s,，]+/)).filter(fields => fields.length === 2)
+    .map(([device_id, channel_id]) => ({device_id, channel_id}));
+  if (config.sip_transport !== 'tls') {
+    delete config.tls_ca_pem;
+    delete config.tls_server_name;
+    config.tls_insecure = false;
+  }
+  void change('/cascade/start', config);
+});
+el('stop-cascade').addEventListener('click', () => void change('/cascade/stop'));
+el('query-catalog').addEventListener('click', () => void change('/catalog', {device_id: selectedDevice()?.device_id}));
+el('sip-transport').addEventListener('change', () => {
+  el('platform-tls-config').hidden = el('sip-transport').value !== 'tls';
+});
+el('cascade-transport').addEventListener('change', () => {
+  el('cascade-tls-config').hidden = el('cascade-transport').value !== 'tls';
+});
+el('platform-tls-config').hidden = el('cascade-tls-config').hidden = true;
 el('media-transport').addEventListener('change', () => {
   el('skip-connect-control').hidden = el('media-transport').value !== 'tcp-active';
 });
 el('recovery-mode').addEventListener('change', applyRecoveryOptions);
 el('recording-mode').addEventListener('change', applyRecoveryOptions);
+el('download-mode').addEventListener('change', render);
 el('recording-pause').addEventListener('click', () => void change('/playback-control', {method: 'PAUSE'}));
 el('recording-resume').addEventListener('click', () => void change('/playback-control', {method: 'PLAY'}));
 el('recording-seek').addEventListener('click', () => {
@@ -222,6 +281,13 @@ el('recording-seek').addEventListener('click', () => {
   if (offset.value !== '' && offset.reportValidity()) {
     void change('/playback-control', {method: 'PLAY', offset: Number(offset.value)});
   }
+});
+el('subscribe-events').addEventListener('click', () => {
+  void change('/subscribe', {
+    device_id: selectedDevice()?.device_id,
+    channel_id: el('channel').value,
+    event: el('event-kind').value,
+  });
 });
 el('preview-device').addEventListener('change', render);
 el('stop').addEventListener('click', () => void change('/stop'));

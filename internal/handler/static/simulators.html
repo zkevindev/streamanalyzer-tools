@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/static/workbench-theme.css">
   <link rel="stylesheet" href="/static/diagnostics.css">
   <link rel="stylesheet" href="/static/simulators.css">
+  <script src="/static/workbench-motion.js"></script>
   <script src="/static/simulators.js" defer></script>
   <script src="/static/workbench-navigation.js" defer></script>
 </head>
@@ -35,6 +36,7 @@
                 <select id="sip-transport" name="sip_transport">
                   <option value="udp">UDP</option>
                   <option value="tcp">TCP</option>
+                  <option value="tls">TLS</option>
                 </select>
               </div>
             </div>
@@ -67,10 +69,15 @@
               <div class="sim-fields">
                 <div><label for="recording-count">录像段数</label><input id="recording-count" type="number" min="1" max="8" value="1"></div>
                 <div><label for="recording-gap">段间缺口（秒）</label><input id="recording-gap" type="number" min="0" max="3600" value="5"></div>
+                <div><label for="recording-type">录像类型</label><select id="recording-type" name="recording_type"><option value="time">时间录像</option><option value="alarm">报警录像</option><option value="manual">手动录像</option></select></div>
               </div>
               <p class="muted field-hint" id="recording-hint">多段使用同一视频源。留空开始时间时，最后一段在设备启动时结束。</p>
             </div>
-            <p id="source-hint" class="muted field-hint">留空使用内置测试画面。本地文件最大 512 MiB，需要 FFmpeg 和 ffprobe。</p>
+            <div class="sim-fields">
+              <div><label for="live-url">实时源 URL（RTSP / RTMP / SRT）</label><input id="live-url" type="text" placeholder="rtsp://127.0.0.1:8554/live/test" spellcheck="false"></div>
+              <div class="actions"><button type="button" id="start-live" class="secondary" disabled>连接实时源并注册</button></div>
+            </div>
+            <p id="source-hint" class="muted field-hint">留空使用内置测试画面。本地文件最大 512 MiB；实时源需要 FFmpeg 和 ffprobe，URL 密码不会写入状态。</p>
             <label class="sim-check"><input id="voice-enabled" type="checkbox"> 启用语音广播和对讲</label>
             <p class="muted field-hint">上报语音输出通道，通过 UDP 接收 G.711 广播。使用内置视频时，点播上行会带 440 Hz 测试音。</p>
             <details class="sim-advanced">
@@ -85,10 +92,27 @@
             <details class="sim-advanced">
               <summary>本机信令与保活</summary>
               <div class="sim-fields">
-                <div><label for="local-ip">本机 SIP 地址</label><input id="local-ip" name="local_ip" class="identifier" placeholder="按平台路由自动选择" maxlength="15"></div>
+                <div><label for="local-ip">本机 SIP 地址</label><input id="local-ip" name="local_ip" class="identifier" placeholder="按平台路由自动选择，支持 IPv6" maxlength="45"></div>
                 <div><label for="local-port">本机 SIP 端口</label><input id="local-port" name="local_port" type="number" min="0" max="65535" value="0" aria-describedby="local-port-hint"><p class="muted field-hint" id="local-port-hint">0 表示自动分配。其他值作为连续端口的起点。</p></div>
                 <div><label for="heartbeat">心跳间隔（秒）</label><input id="heartbeat" name="heartbeat_seconds" type="number" min="5" max="300" value="60"></div>
               </div>
+            </details>
+          <details class="sim-advanced">
+              <summary>NAT 与注册回归</summary>
+              <div class="sim-fields">
+                <div><label for="compatibility-profile">国标兼容配置</label><select id="compatibility-profile" name="compatibility_profile"><option value="generic">通用 GB28181</option><option value="easygbs">EasyGBS 标准</option><option value="legacy">Legacy（静态 PS / TCP 别名）</option></select></div>
+                <div><label for="nat-switch-ms">NAT 源端口切换（ms）</label><input id="nat-switch-ms" name="nat_switch_ms" type="number" min="0" max="60000" value="0"></div>
+                <div><label for="register-timeout-ms">注册超时（ms）</label><input id="register-timeout-ms" name="register_timeout_ms" type="number" min="100" max="30000" value="5000"></div>
+                <div><label for="register-retry-ms">注册重试间隔（ms）</label><input id="register-retry-ms" name="register_retry_ms" type="number" min="100" max="30000" value="5000"></div>
+              </div>
+              <p class="muted field-hint">NAT 切换为 0 时关闭；启用后通过真实 UDP 代理切换源端口，并自动重新注册。</p>
+            </details>
+            <details class="sim-advanced" id="tls-config">
+              <summary>SIP TLS 证书校验</summary>
+              <div><label for="tls-server-name">TLS 证书主机名</label><input id="tls-server-name" name="tls_server_name" placeholder="默认使用平台主机名" maxlength="253"></div>
+              <label for="tls-ca-pem">测试 CA 证书（PEM）</label>
+              <textarea id="tls-ca-pem" name="tls_ca_pem" rows="4" placeholder="留空使用系统根证书"></textarea>
+              <label class="sim-check"><input id="tls-insecure" type="checkbox"> 跳过证书校验（仅用于受控测试环境）</label>
             </details>
           <details class="sim-advanced">
               <summary>故障场景</summary>
@@ -136,6 +160,7 @@
               <div><dt>平台 SIP</dt><dd id="platform-address">—</dd></div>
               <div><dt>媒体状态</dt><dd id="media-state">—</dd></div>
               <div><dt>已发送 RTP 包</dt><dd id="rtp-packets">0</dd></div>
+              <div><dt>RTCP 质量反馈</dt><dd id="rtcp-feedback">—</dd></div>
             </dl>
             <p class="muted field-hint" id="device-info" hidden></p>
             <p class="muted field-hint" id="media-source" hidden></p>
@@ -147,6 +172,37 @@
               <div><dt>广播下行</dt><dd id="voice-state"></dd></div>
             </dl>
             <p class="sim-error" id="voice-error" role="status" hidden></p>
+            <details class="sim-advanced" id="ptz-controls">
+              <summary>云台与预置位</summary>
+              <div class="sim-controls" id="ptz-directions">
+                <button type="button" class="secondary" data-ptz="left">向左</button><button type="button" class="secondary" data-ptz="right">向右</button>
+                <button type="button" class="secondary" data-ptz="up">向上</button><button type="button" class="secondary" data-ptz="down">向下</button>
+                <button type="button" class="secondary" data-ptz="zoom_in">变倍 +</button><button type="button" class="secondary" data-ptz="zoom_out">变倍 −</button>
+                <button type="button" class="secondary" data-ptz="stop">停止</button>
+              </div>
+              <div class="sim-fields">
+                <div><label for="ptz-speed">速度（1–255）</label><input id="ptz-speed" type="number" min="1" max="255" value="64"></div>
+                <div><label for="ptz-preset">预置位（1–255）</label><input id="ptz-preset" type="number" min="1" max="255" value="1"></div>
+              </div>
+              <div class="sim-controls">
+                <button type="button" class="secondary" data-preset="set">保存预置位</button><button type="button" class="secondary" data-preset="goto">调用预置位</button><button type="button" class="secondary" data-preset="delete">删除预置位</button>
+              </div>
+              <p id="ptz-status" class="muted field-hint" role="status">尚未控制</p>
+            </details>
+            <details class="sim-advanced" id="device-events">
+              <summary>告警、位置与抓拍</summary>
+              <label for="event-description">告警描述</label><input id="event-description" maxlength="512" value="模拟移动侦测告警">
+              <div class="sim-fields">
+                <div><label for="event-longitude">经度</label><input id="event-longitude" type="number" step="0.0000001" value="116.397128"></div>
+                <div><label for="event-latitude">纬度</label><input id="event-latitude" type="number" step="0.0000001" value="39.916527"></div>
+              </div>
+              <div class="sim-controls">
+                <button type="button" id="trigger-alarm" class="secondary">上报告警</button><button type="button" id="report-position" class="secondary">上报位置</button>
+                <button type="button" id="capture-snapshot" class="secondary">生成 JPEG 抓拍</button>
+              </div>
+              <p id="device-event-status" class="muted field-hint" role="status">尚无设备事件</p>
+              <img id="gb-snapshot" class="pusher-preview" alt="当前通道抓拍" hidden>
+            </details>
             <p class="sim-error" id="media-error" role="status" hidden></p>
             <p class="sim-error" id="state-error" role="status" hidden></p>
           </div>

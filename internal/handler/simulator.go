@@ -67,6 +67,42 @@ func RegisterSimulatorRoutes(r *gin.Engine, simulator *gb28181.Manager, onvifSim
 		status, _ := simulator.StatusFor(request.DeviceID, request.ChannelID)
 		c.JSON(http.StatusOK, status)
 	})
+	api.POST("/events", func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+		var input gb28181.DeviceEventInput
+		if err := c.ShouldBindJSON(&input); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "设备事件参数无效"})
+			return
+		}
+		status, err := simulator.PublishEvent(input)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusAccepted, status)
+	})
+	api.GET("/snapshot", func(c *gin.Context) {
+		image, err := simulator.Snapshot(c.Request.Context(), c.Query("device_id"), c.Query("channel_id"))
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		c.Data(http.StatusOK, "image/jpeg", image)
+	})
+	api.POST("/ptz", func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2048)
+		var control gb28181.PTZControl
+		if err := c.ShouldBindJSON(&control); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "云台控制参数无效"})
+			return
+		}
+		status, err := simulator.ControlPTZ(control)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, status)
+	})
 	api.GET("/trace.json", func(c *gin.Context) {
 		snapshot, ok := simulator.StatusFor(c.Query("device_id"), c.Query("channel_id"))
 		if !ok || len(snapshot.Events) == 0 {
@@ -113,6 +149,19 @@ func RegisterSimulatorRoutes(r *gin.Engine, simulator *gb28181.Manager, onvifSim
 	})
 	api.POST("/start-file", func(c *gin.Context) {
 		startSimulatorFile(c, simulator)
+	})
+	api.POST("/start-live", func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+		var cfg gb28181.Config
+		if err := c.ShouldBindJSON(&cfg); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "实时源配置格式无效"})
+			return
+		}
+		if err := simulator.StartLive(c.Request.Context(), cfg, cfg.LiveURL); err != nil {
+			simulatorStartError(c, err)
+			return
+		}
+		c.JSON(http.StatusAccepted, simulator.Status())
 	})
 	api.POST("/stop", func(c *gin.Context) {
 		simulator.Stop()

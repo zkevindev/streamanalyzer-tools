@@ -13,6 +13,7 @@ import (
 const recordTimeLayout = "2006-01-02T15:04:05"
 
 type RecordingInfo struct {
+	Type       string    `json:"type,omitempty"`
 	Start      time.Time `json:"start"`
 	End        time.Time `json:"end"`
 	DurationMS int64     `json:"duration_ms"`
@@ -39,7 +40,7 @@ func (m *localMedia) setRecording(cfg Config, now time.Time) error {
 		start = start.Truncate(time.Second)
 	}
 	for range count {
-		m.recordings = append(m.recordings, RecordingInfo{Start: start, End: start.Add(span), DurationMS: m.duration.Milliseconds()})
+		m.recordings = append(m.recordings, RecordingInfo{Type: cfg.RecordingType, Start: start, End: start.Add(span), DurationMS: m.duration.Milliseconds()})
 		start = start.Add(span + gap)
 	}
 	return nil
@@ -69,15 +70,18 @@ func (d *device) recordInfo(query simulatorQuery) ([][]byte, error) {
 	}
 	var items []string
 	kind := strings.ToLower(strings.TrimSpace(query.Type))
-	if channel := d.channelFor(query.DeviceID); channel != "" && d.file != nil && (kind == "" || kind == "all" || kind == "time") {
+	if channel := d.channelFor(query.DeviceID); channel != "" && d.file != nil {
 		for i, record := range d.file.recordings {
+			if kind != "" && kind != "all" && kind != record.Type {
+				continue
+			}
 			if (from.IsZero() || from.Before(record.End)) && (to.IsZero() || to.After(record.Start)) {
 				name := "Local Recording"
 				if len(d.file.recordings) > 1 {
 					name = fmt.Sprintf("%s %d", name, i+1)
 				}
-				items = append(items, fmt.Sprintf("<Item><DeviceID>%s</DeviceID><Name>%s</Name><StartTime>%s</StartTime><EndTime>%s</EndTime><Secrecy>0</Secrecy><Type>time</Type><RecorderID>%s</RecorderID></Item>",
-					channel, name, record.Start.In(time.Local).Format(recordTimeLayout), record.End.In(time.Local).Format(recordTimeLayout), d.cfg.DeviceID))
+				items = append(items, fmt.Sprintf("<Item><DeviceID>%s</DeviceID><Name>%s</Name><StartTime>%s</StartTime><EndTime>%s</EndTime><Secrecy>0</Secrecy><Type>%s</Type><RecorderID>%s</RecorderID></Item>",
+					channel, name, record.Start.In(time.Local).Format(recordTimeLayout), record.End.In(time.Local).Format(recordTimeLayout), record.Type, d.cfg.DeviceID))
 			}
 		}
 	}

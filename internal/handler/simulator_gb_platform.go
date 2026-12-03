@@ -72,6 +72,51 @@ func registerGBPlatformRoutes(r *gin.Engine, platform *gb28181.PlatformManager, 
 		}
 		c.JSON(http.StatusAccepted, status())
 	})
+	api.POST("/subscribe", func(c *gin.Context) {
+		var request struct {
+			DeviceID  string `json:"device_id"`
+			ChannelID string `json:"channel_id"`
+			Event     string `json:"event"`
+		}
+		if !bindGBPlatform(c, &request) {
+			return
+		}
+		result, err := platform.Subscribe(request.DeviceID, request.ChannelID, request.Event)
+		if err != nil {
+			gbPlatformError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, result)
+	})
+	api.POST("/catalog", func(c *gin.Context) {
+		var request struct {
+			DeviceID string `json:"device_id"`
+		}
+		if !bindGBPlatform(c, &request) {
+			return
+		}
+		result, err := platform.QueryCatalog(request.DeviceID)
+		if err != nil {
+			gbPlatformError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, result)
+	})
+	api.POST("/cascade/start", func(c *gin.Context) {
+		var config gb28181.CascadeConfig
+		if !bindGBPlatform(c, &config) {
+			return
+		}
+		if err := platform.StartCascade(config); err != nil {
+			gbPlatformError(c, err)
+			return
+		}
+		c.JSON(http.StatusCreated, status())
+	})
+	api.POST("/cascade/stop", func(c *gin.Context) {
+		platform.StopCascade()
+		c.JSON(http.StatusOK, status())
+	})
 	api.POST("/playback-control", func(c *gin.Context) {
 		var action gb28181.PlaybackControl
 		if !bindGBPlatform(c, &action) {
@@ -90,7 +135,7 @@ func registerGBPlatformRoutes(r *gin.Engine, platform *gb28181.PlatformManager, 
 }
 
 func bindGBPlatform(c *gin.Context, target any) bool {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 	if err := c.ShouldBindJSON(target); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "平台侧收流配置格式无效"})
 		return false

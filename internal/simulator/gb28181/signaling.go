@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -41,6 +42,12 @@ func (d *device) respond(req *sip.Request, tx sip.ServerTransaction, code int, r
 			d.log("system", "SIP 应答发送失败："+err.Error(), "")
 		}
 	}
+}
+
+func (d *device) udpMessageLimit(body []byte) int {
+	req := d.request(sip.MESSAGE, body)
+	req.AppendHeader(sip.NewHeader("Content-Type", manscdp))
+	return max(256, 1200-(len(req.String())-len(body)))
 }
 
 func (d *device) sendXML(flow *sipFlow, body []byte) error {
@@ -88,6 +95,10 @@ func (d *device) onMessage(flow *sipFlow, req *sip.Request, tx sip.ServerTransac
 	}
 	if query.XMLName.Local == "Notify" && query.Command == "Broadcast" {
 		d.onBroadcast(flow, req, tx, query)
+		return
+	}
+	if query.XMLName.Local == "Control" && query.Command == "DeviceControl" {
+		d.onDeviceControl(req, tx, query)
 		return
 	}
 	if query.XMLName.Local != "Query" {
@@ -147,31 +158,29 @@ func (d *device) catalogReplies(query simulatorQuery) [][]byte {
 	} else if d.outputID != "" {
 		channels = append(slices.Clone(d.channels), d.outputID)
 	}
-	// A single Catalog item fits the SIP UDP datagram limit. Keep the total
-	// and SN constant across replies, and let TCP carry the complete list.
-	pageSize := len(channels)
-	if d.cfg.SIPTransport == "udp" {
-		pageSize = 1
+	items := make([]string, 0, len(channels))
+	for _, channel := range channels {
+		if channel == d.outputID {
+			items = append(items, d.voiceOutputItem())
+			continue
+		}
+		status := "ON"
+		if d.offline[channel] {
+			status = "OFF"
+		}
+		items = append(items, fmt.Sprintf(`<Item><DeviceID>%s</DeviceID><Name>Test Camera</Name><Manufacturer>Stream Analyzer</Manufacturer><Model>Simulator</Model><Owner>Simulator</Owner><CivilCode>%s</CivilCode><Address>Laboratory</Address><Parental>0</Parental><ParentID>%s</ParentID><SafetyWay>0</SafetyWay><RegisterWay>1</RegisterWay><Secrecy>0</Secrecy><Status>%s</Status></Item>`,
+			channel, channel[:6], d.cfg.DeviceID, status))
+	}
+	page := func(items []string) []byte {
+		body := fmt.Sprintf(`<SumNum>%d</SumNum><DeviceList Num="%d">%s</DeviceList>`, len(channels), len(items), strings.Join(items, ""))
+		return queryResponse(query.Command, query.SN, query.DeviceID, body)
+	}
+	if d.cfg.SIPTransport != "udp" {
+		return [][]byte{page(items)}
 	}
 	var replies [][]byte
-	for from := 0; from < len(channels); from += pageSize {
-		page := channels[from:min(from+pageSize, len(channels))]
-		var body strings.Builder
-		fmt.Fprintf(&body, `<SumNum>%d</SumNum><DeviceList Num="%d">`, len(channels), len(page))
-		for _, channel := range page {
-			if channel == d.outputID {
-				body.WriteString(d.voiceOutputItem())
-				continue
-			}
-			status := "ON"
-			if d.offline[channel] {
-				status = "OFF"
-			}
-			fmt.Fprintf(&body, `<Item><DeviceID>%s</DeviceID><Name>Test Camera</Name><Manufacturer>Stream Analyzer</Manufacturer><Model>Simulator</Model><Owner>Simulator</Owner><CivilCode>%s</CivilCode><Address>Laboratory</Address><Parental>0</Parental><ParentID>%s</ParentID><SafetyWay>0</SafetyWay><RegisterWay>1</RegisterWay><Secrecy>0</Secrecy><Status>%s</Status></Item>`,
-				channel, channel[:6], d.cfg.DeviceID, status)
-		}
-		body.WriteString("</DeviceList>")
-		replies = append(replies, queryResponse(query.Command, query.SN, query.DeviceID, body.String()))
+	for _, chunk := range chunkXMLItems(items, len(page(nil)), d.udpMessageLimit(page(nil))) {
+		replies = append(replies, page(chunk))
 	}
 	return replies
 }
@@ -187,6 +196,57 @@ func (d *device) queryReply(command string, sn uint32, target string) []byte {
 		return nil
 	}
 	return queryResponse(command, sn, target, detail)
+}
+
+func (d *device) onDeviceControl(req *sip.Request, tx sip.ServerTransaction, query simulatorQuery) {
+	var control struct {
+		PTZCmd    string `xml:"PTZCmd"`
+		PresetCmd string `xml:"PresetCmd"`
+	}
+	decoder := xml.NewDecoder(bytes.NewReader(req.Body()))
+	decoder.CharsetReader = charset.NewReaderLabel
+	if err := decoder.Decode(&control); err != nil {
+		d.respond(req, tx, 400, "Bad Request")
+		return
+	}
+	if d.channelFor(query.DeviceID) == "" {
+		d.respond(req, tx, 404, "Not Found")
+		return
+	}
+	var err error
+	switch {
+	case control.PTZCmd != "":
+		err = d.ptz.applyHex(control.PTZCmd)
+	case control.PresetCmd != "":
+		err = d.ptz.applyPreset(control.PresetCmd)
+	default:
+		err = errors.New("DeviceControl 缺少 PTZCmd 或 PresetCmd")
+	}
+	if err != nil {
+		d.respond(req, tx, 400, "Bad Request")
+		return
+	}
+	d.log("system", "云台控制已应用 "+query.DeviceID, "")
+	d.respond(req, tx, 200, "OK")
+}
+
+func chunkXMLItems(items []string, overhead, limit int) [][]string {
+	var chunks [][]string
+	var current []string
+	size := overhead
+	for _, item := range items {
+		if len(current) > 0 && size+len(item) > limit {
+			chunks = append(chunks, current)
+			current = nil
+			size = overhead
+		}
+		current = append(current, item)
+		size += len(item)
+	}
+	if len(current) > 0 || len(chunks) == 0 {
+		chunks = append(chunks, current)
+	}
+	return chunks
 }
 
 func queryResponse(command string, sn uint32, target, detail string) []byte {

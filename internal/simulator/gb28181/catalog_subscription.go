@@ -19,7 +19,7 @@ var (
 	ErrChannelNotFound    = errors.New("找不到模拟通道")
 	ErrChannelUnavailable = errors.New("设备未注册，无法切换通道状态")
 	ErrCatalogBusy        = errors.New("目录通知等待发送，请稍后再试")
-	catalogEventPattern   = regexp.MustCompile(`(?i)^catalog(?:;id=[0-9]{1,20})?$`)
+	catalogEventPattern   = regexp.MustCompile(`(?i)^(?:catalog|alarm|position)(?:;id=[0-9]{1,20})?$`)
 )
 
 const maxCatalogSubscriptions = 16
@@ -49,7 +49,8 @@ func (d *device) onSubscribe(flow *sipFlow, req *sip.Request, tx sip.ServerTrans
 		d.respond(req, tx, 489, "Bad Event")
 		return
 	}
-	event = "Catalog" + event[len("Catalog"):]
+	event = strings.ToLower(event)
+	event = strings.ToUpper(event[:1]) + event[1:]
 	if req.CallID() == nil || req.From() == nil || req.To() == nil || req.CSeq() == nil || req.Contact() == nil {
 		d.respond(req, tx, 400, "Bad Request")
 		return
@@ -75,7 +76,7 @@ func (d *device) onSubscribe(flow *sipFlow, req *sip.Request, tx sip.ServerTrans
 		var query simulatorQuery
 		decoder := xml.NewDecoder(bytes.NewReader(body))
 		decoder.CharsetReader = charset.NewReaderLabel
-		if err := decoder.Decode(&query); err != nil || query.XMLName.Local != "Query" || query.Command != "Catalog" {
+		if err := decoder.Decode(&query); err != nil || query.XMLName.Local != "Query" || query.Command != strings.Split(event, ";")[0] {
 			d.respond(req, tx, 400, "Bad Request")
 			return
 		}
@@ -93,6 +94,12 @@ func (d *device) onSubscribe(flow *sipFlow, req *sip.Request, tx sip.ServerTrans
 		return
 	}
 	flow.awaitRegistration()
+	if d.cascade != nil && strings.Split(event, ";")[0] != "Catalog" && expiry > 0 {
+		if err := d.cascade.subscribe(scope, event); err != nil {
+			d.respond(req, tx, 480, "Temporarily Unavailable")
+			return
+		}
+	}
 
 	response := sip.NewResponseFromRequest(req, 200, "OK", nil)
 	response.AppendHeader(d.contact(flow))
@@ -157,16 +164,20 @@ func (d *device) applySubscription(flow *sipFlow, req *sip.Request, res *sip.Res
 		requests = append(requests, d.catalogNotify(flow, &sub, "terminated;reason=deactivated", nil))
 	} else {
 		state := "active;expires=" + strconv.Itoa(expiry)
-		for _, channel := range d.channels {
-			if d.offline[channel] && sub.includes(d.cfg.DeviceID, channel) {
-				requests = append(requests, d.catalogNotify(flow, &sub, state, d.catalogBody(sub.scope, channel, false)))
+		if strings.Split(sub.event, ";")[0] != "Catalog" {
+			requests = append(requests, d.catalogNotify(flow, &sub, state, d.subscriptionBody(&sub)))
+		} else {
+			for _, channel := range d.channels {
+				if d.offline[channel] && sub.includes(d.cfg.DeviceID, channel) {
+					requests = append(requests, d.catalogNotify(flow, &sub, state, d.catalogBody(sub.scope, channel, false)))
+				}
+			}
+			if prev := flow.catalog[key]; prev == nil && d.outputID != "" && sub.includes(d.cfg.DeviceID, d.outputID) {
+				requests = append(requests, d.catalogNotify(flow, &sub, state, d.catalogBody(sub.scope, d.outputID, true)))
 			}
 		}
-		if prev := flow.catalog[key]; prev == nil && d.outputID != "" && sub.includes(d.cfg.DeviceID, d.outputID) {
-			requests = append(requests, d.catalogNotify(flow, &sub, state, d.catalogBody(sub.scope, d.outputID, true)))
-		}
 		if len(requests) == 0 {
-			requests = append(requests, d.catalogNotify(flow, &sub, state, d.catalogBody(sub.scope, "", true)))
+			requests = append(requests, d.catalogNotify(flow, &sub, state, d.subscriptionBody(&sub)))
 		}
 		flow.catalog[key] = &sub
 	}
@@ -204,6 +215,13 @@ func (d *device) catalogNotify(flow *sipFlow, s *catalogSubscription, state stri
 		req.AppendHeader(sip.NewHeader("Content-Type", manscdp))
 	}
 	return req
+}
+
+func (d *device) subscriptionBody(subscription *catalogSubscription) []byte {
+	if strings.Split(subscription.event, ";")[0] == "Catalog" {
+		return d.catalogBody(subscription.scope, "", true)
+	}
+	return d.latestEventXML(strings.Split(strings.ToLower(subscription.event), ";")[0])
 }
 
 func (d *device) catalogBody(scope, channel string, online bool) []byte {

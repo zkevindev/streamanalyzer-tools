@@ -50,6 +50,11 @@ func (h *Handler) RegisterRoutes(r *gin.Engine) {
 		}
 	}
 
+	r.Use(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/static/") {
+			c.Header("Cache-Control", "no-cache")
+		}
+	})
 	r.StaticFS("/static", embeddedStaticHTTPFS())
 	r.GET("/", func(c *gin.Context) { serveEmbeddedStaticFile(c, "index.html") })
 	r.GET("/realtime", func(c *gin.Context) { c.Redirect(http.StatusFound, "/diagnostics") })

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>离线文件解析 · Stream Analyzer</title>
   <link rel="stylesheet" href="/static/workbench-theme.css">
+  <script src="/static/workbench-motion.js"></script>
   <style>
     *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
     body{background:var(--bg);color:var(--text);min-height:100dvh;font-size:14px;line-height:1.55}
@@ -73,6 +74,8 @@
     .source-tabs button{min-height:28px;padding:4px 12px;font-size:13px;font-weight:500;border:1px solid transparent;border-radius:var(--radius-xs);background:transparent;color:var(--text-secondary);cursor:pointer;transition:background-color var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease),border-color var(--dur-fast) var(--ease)}
     .source-tabs button:hover{color:var(--text)}
     .source-tabs button.active{background:var(--surface);color:var(--accent-hover);border-color:var(--border-strong);box-shadow:var(--shadow)}
+    :is(.source-tabs,.mp4-panel-tabs,.media-filter) .workbench-motion-pill{background:var(--surface);border-color:var(--border-strong);box-shadow:var(--shadow);border-radius:var(--radius-xs)}
+    :is(.source-tabs,.mp4-panel-tabs,.media-filter).workbench-motion-pill-host button.active{background:transparent;border-color:transparent;box-shadow:none}
     .local-input-box{border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--surface-inset);padding:16px}
     .local-input-box input{font-family:var(--font-data)}
     .progress-banner{border:1px solid var(--accent-border);background:var(--accent-light);border-radius:var(--radius-sm);padding:12px 16px;margin-bottom:16px;display:flex;flex-direction:column;gap:8px}
@@ -113,7 +116,8 @@
     .clickable-row{cursor:pointer}
     .drawer-backdrop{position:fixed;inset:0;background:rgb(17 20 24 / .42);z-index:999;display:none;justify-content:flex-end}
     .drawer-backdrop.open{display:flex}
-    .drawer-panel{width:min(900px,96vw);height:100dvh;background:var(--surface);border-left:1px solid var(--border-strong);box-shadow:-12px 0 36px rgb(17 20 24 / .16);display:flex;flex-direction:column;overflow:hidden}
+    .drawer-panel{position:relative;width:min(900px,96vw);height:100dvh;background:var(--surface);border-left:1px solid var(--border-strong);box-shadow:-12px 0 36px rgb(17 20 24 / .16);display:flex;flex-direction:column;overflow:hidden;transform-origin:top left;isolation:isolate}
+    .drawer-head,.drawer-body{position:relative;z-index:1}
     .drawer-head{padding:16px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:flex-start;gap:12px;background:var(--surface-inset)}
     .drawer-title{font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
     .drawer-sub{font-size:12px;color:var(--muted);margin-top:4px;font-family:var(--font-data);font-variant-numeric:tabular-nums}
@@ -141,7 +145,8 @@
     .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
     .actions a{color:var(--accent);text-decoration:none;font-size:13px;font-weight:500;display:inline-flex;align-items:center;gap:4px}
     .actions a:hover{text-decoration:underline}
-    .detail{margin-top:20px;display:none}
+    .detail{margin-top:20px;display:none;transform-origin:top left}
+    .detail>.card{transform-origin:top left}
     .detail-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;flex-wrap:wrap;gap:12px;padding-bottom:.9rem;border-bottom:1px solid var(--border)}
     .detail-title{font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
     .section{margin-top:20px}
@@ -306,7 +311,7 @@
         <h2 class="card-title" id="offline-tasks-heading">解析任务</h2>
         <div class="actions">
           <button class="btn secondary sm" onclick="toggleComparePanel()">两文件 A/B 对比</button>
-          <button class="btn secondary sm" onclick="loadTasks()">刷新</button>
+          <button class="btn secondary sm" onclick="loadTasks(true)">刷新</button>
         </div>
       </div>
       <div class="table-wrap">
@@ -368,7 +373,7 @@
     <div id="detail" class="detail">
       <div class="card">
         <div class="detail-header">
-          <div class="detail-title" id="detailHeaderTitle">任务详情</div>
+          <div class="detail-title" id="detailHeaderTitle" tabindex="-1">任务详情</div>
           <div class="actions" id="taskActions"></div>
         </div>
 
@@ -520,7 +525,7 @@
           <div id="mp4BoxTreePane">
             <div class="box-tree-toolbar">
               <div class="actions">
-                <input id="mp4BoxSearch" type="text" placeholder="搜索 Box 类型或摘要（如 elst / stsd / trun）" oninput="renderMP4BoxTree()" />
+                <input id="mp4BoxSearch" type="text" placeholder="搜索 Box 类型或摘要（如 elst / stsd / trun）" oninput="renderMP4BoxTree(true)" />
                 <button type="button" class="btn secondary sm" onclick="expandAllMP4Boxes(true)">全部展开</button>
                 <button type="button" class="btn secondary sm" onclick="expandAllMP4Boxes(false)">全部折叠</button>
               </div>
@@ -672,14 +677,14 @@
   </main>
 
   <!-- 逐帧深钻 Inspector 抽屉 -->
-  <div id="inspectorDrawer" class="drawer-backdrop" role="dialog" aria-modal="true" aria-labelledby="inspectorTitle" onclick="if(event.target===this) closeInspector()">
+  <div id="inspectorDrawer" class="drawer-backdrop" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="inspectorTitle" onclick="if(event.target===this) closeInspector()">
     <div class="drawer-panel">
       <div class="drawer-head">
         <div>
           <div class="drawer-title" id="inspectorTitle">逐帧深钻 Inspector</div>
           <div class="drawer-sub" id="inspectorSub">-</div>
         </div>
-        <button type="button" class="btn secondary sm" onclick="closeInspector()">关闭 (Esc)</button>
+        <button type="button" id="close-inspector" class="btn secondary sm" onclick="closeInspector()">关闭 (Esc)</button>
       </div>
       <div class="drawer-body" id="inspectorBody">
         <div class="empty-state">加载中…</div>
@@ -702,23 +707,70 @@
     let mp4BoxTreeTaskId = '';
     let mp4BoxExpanded = new Set();
     let mp4PanelTab = 'boxes';
+    let mp4BoxMotionRevision = 0;
     let mp4ReportMeta = { taskId: '', rel: '' };
     let inspectorState = null;
+    let inspectorPhase = 'closed';
+    let inspectorRevision = 0;
+    let inspectorSource = null;
+    let inspectorSourceRect = null;
+    let inspectorReturnFocus = null;
     let cachedTaskList = [];
     let compareCharts = {};
     let lastCompareData = null;
     let loadedRTSPSignalingKey = '';
+    const offlineInputMotion = {revision: 0, pending: false};
+    const offlineMP4Motion = {revision: 0, pending: false};
+    let offlineFilterMotionRevision = 0;
+    let offlineFilterMotionPending = false;
+    let offlineDetailMotionRevision = 0;
+    let offlineDetailMotionGate = Promise.resolve();
+    let pendingOfflineDetailMotion = null;
+
+    function transitionOfflinePane(state, from, to, container, target, mutate, direction){
+      const revision = ++state.revision;
+      state.pending = true;
+      const before = WorkbenchMotion.capture([from, to]);
+      const config = WorkbenchMotion.timing(300, 200);
+      const startOpacity = from && from.style.display !== 'none' ? Number(getComputedStyle(from).opacity) : 0;
+      const exit = from && from !== to && from.style.display !== 'none' && !config.reduced
+        ? from.animate([{opacity: startOpacity}, {opacity: 0}], {...config, duration: config.duration * .3, fill: 'forwards'}).finished
+        : Promise.resolve();
+      const commit = () => {
+        if(revision !== state.revision) return;
+        mutate();
+        state.pending = false;
+        WorkbenchMotion.movePill(container, target);
+        WorkbenchMotion.flip(before.filter(({element}) => element !== to), {mobile: 300, desktop: 200, scale: false});
+        if(to && from !== to){
+          to.animate(config.reduced ? [{opacity: 0}, {opacity: 1}] : [
+            {opacity: 0, transform: `translateX(${direction * 20}px)`},
+            {opacity: 0, transform: `translateX(${direction * 10}px)`, offset: .48},
+            {opacity: 1, transform: 'translateX(0)'},
+          ], config);
+        }
+      };
+      if(config.reduced) commit();
+      else Promise.allSettled([exit]).then(commit);
+    }
 
     function setInputTab(tab){
-      currentInputTab = (tab === 'local') ? 'local' : 'upload';
+      const next = (tab === 'local') ? 'local' : 'upload';
+      if(next === currentInputTab && !offlineInputMotion.pending) return;
       const uPane = document.getElementById('uploadInputPane');
       const lPane = document.getElementById('localInputPane');
       const tU = document.getElementById('tabUpload');
       const tL = document.getElementById('tabLocal');
-      if(uPane) uPane.style.display = currentInputTab === 'upload' ? '' : 'none';
-      if(lPane) lPane.style.display = currentInputTab === 'local' ? '' : 'none';
-      if(tU){ tU.classList.toggle('active', currentInputTab === 'upload'); tU.setAttribute('aria-selected', String(currentInputTab === 'upload')); }
-      if(tL){ tL.classList.toggle('active', currentInputTab === 'local'); tL.setAttribute('aria-selected', String(currentInputTab === 'local')); }
+      const from = currentInputTab === 'upload' ? uPane : lPane;
+      const to = next === 'upload' ? uPane : lPane;
+      const target = next === 'upload' ? tU : tL;
+      transitionOfflinePane(offlineInputMotion, from, to, document.querySelector('.source-tabs'), target, () => {
+        currentInputTab = next;
+        if(uPane) uPane.style.display = next === 'upload' ? '' : 'none';
+        if(lPane) lPane.style.display = next === 'local' ? '' : 'none';
+        if(tU){ tU.classList.toggle('active', next === 'upload'); tU.setAttribute('aria-selected', String(next === 'upload')); }
+        if(tL){ tL.classList.toggle('active', next === 'local'); tL.setAttribute('aria-selected', String(next === 'local')); }
+      }, next === 'local' ? 1 : -1);
     }
 
     function esc(s){
@@ -955,6 +1007,9 @@
           ? ('已处理 ' + fmtBytes(proc) + ' / ' + fmtBytes(total))
           : (proc > 0 ? ('已处理 ' + fmtBytes(proc)) : '正在读取媒体数据…');
       }
+      window.dispatchEvent(new CustomEvent('workbench-progress-change', {
+        detail: { id: 'runningProgressFill', value: pct, label: stage },
+      }));
     }
 
     async function cancelTask(id){
@@ -1015,21 +1070,35 @@
       setRunHint('仍在解析中（超时停止自动轮询）：' + id);
     }
 
-    async function loadTasks(){
+    async function loadTasks(animate = false){
       let res;
       try { res = await fetch('/api/offline/tasks'); } catch(_) { return; }
       if(!res.ok) return;
       const data = await res.json();
       const tb = document.getElementById('tbody');
       const empty = document.getElementById('emptyState');
-      tb.innerHTML = '';
+      const before = animate ? WorkbenchMotion.capture([...tb.rows]) : [];
+      const existing = new Map([...tb.rows].map(row => [row.dataset.taskId, row]));
+      const outputRows = [];
       const tasks = (data.tasks || []).sort((a,b) => String(b.created_at).localeCompare(String(a.created_at)));
       cachedTaskList = tasks;
       refreshCompareSelectors();
-      if(!tasks.length){ empty.style.display = 'block'; return; }
+      if(!tasks.length){
+        empty.style.display = 'block';
+        tb.replaceChildren();
+        if(animate) WorkbenchMotion.flip(before, {mobile: 300, desktop: 200, scale: false});
+        return;
+      }
       empty.style.display = 'none';
       tasks.forEach(t => {
-        const tr = document.createElement('tr');
+        const tr = existing.get(t.id) || document.createElement('tr');
+        const signature = JSON.stringify(t);
+        if(tr.dataset.taskId === t.id && tr.dataset.taskSignature === signature){
+          outputRows.push(tr);
+          return;
+        }
+        tr.dataset.taskId = t.id;
+        tr.dataset.taskSignature = signature;
         const status = String(t.status || '').toLowerCase();
         if(status === 'running') tr.classList.add('running');
         if(currentId && t.id === currentId) tr.classList.add('selected-row');
@@ -1089,8 +1158,10 @@
 
         tdAct.appendChild(wrap);
         tr.appendChild(tdAct);
-        tb.appendChild(tr);
+        outputRows.push(tr);
       });
+      tb.replaceChildren(...outputRows);
+      if(animate) WorkbenchMotion.flip(before, {mobile: 300, desktop: 200, stagger: 25, scale: false});
     }
 
     async function deleteTask(id, name, isLocal){
@@ -1107,7 +1178,7 @@
         document.getElementById('detail').style.display = 'none';
         destroyOfflineCharts();
       }
-      await loadTasks();
+      await loadTasks(true);
     }
 
     async function reparseTask(id){
@@ -1163,21 +1234,43 @@
       const sel = document.getElementById('flowSelect');
       currentFlowIndex = sel ? Number(sel.value || 0) : 0;
       currentPage = 1;
-      renderFocusedFlow();
+      renderFocusedFlow(true);
     }
 
     function setOfflineFilter(filter){
+      if(filter === currentOfflineFilter && !offlineFilterMotionPending) return;
+      const revision = ++offlineFilterMotionRevision;
+      offlineFilterMotionPending = true;
       currentOfflineFilter = filter;
       currentPage = 1;
-      document.querySelectorAll('#offlineMediaFilterTabs button[data-filter]').forEach(b => {
-        b.classList.toggle('active', b.getAttribute('data-filter') === filter);
-      });
-      renderDetailTable();
+      const next = getFilteredRows();
+      const visibleKeys = new Set(next.rows.slice(0, PAGE_SIZE).map(entry => next.kind === 'ts'
+        ? 'pes-' + entry.origIdx
+        : 'frame-' + (entry.seq - 1)));
+      const rows = [...document.querySelectorAll('#tsPesBody tr[data-pes-index], #rawFrameBody tr[data-frame-index]')];
+      WorkbenchMotion.capture(rows);
+      const retained = row => visibleKeys.has(row.dataset.frameIndex !== undefined ? 'frame-' + row.dataset.frameIndex : 'pes-' + row.dataset.pesIndex);
+      const config = WorkbenchMotion.timing(300, 200);
+      const exits = config.reduced ? [] : rows.filter(row => !retained(row)).map(row =>
+        row.animate([{opacity: Number(getComputedStyle(row).opacity)}, {opacity: 0}], {...config, duration: config.duration * .3, fill: 'forwards'}).finished
+      );
+      const commit = () => {
+        if(revision !== offlineFilterMotionRevision) return;
+        offlineFilterMotionPending = false;
+        const target = document.querySelector(`#offlineMediaFilterTabs button[data-filter="${filter}"]`);
+        document.querySelectorAll('#offlineMediaFilterTabs button[data-filter]').forEach(b => {
+          b.classList.toggle('active', b.getAttribute('data-filter') === filter);
+        });
+        WorkbenchMotion.movePill(document.getElementById('offlineMediaFilterTabs'), target);
+        renderDetailTable(true);
+      };
+      if(config.reduced) commit();
+      else Promise.allSettled(exits).then(commit);
     }
 
     function stepPage(delta){
       currentPage = Math.max(1, currentPage + delta);
-      renderDetailTable();
+      renderDetailTable(true);
     }
 
     function profileCards(mode, profile){
@@ -1275,7 +1368,8 @@
         title.textContent = totalFlows > 1 ? ('媒体概况 · flow' + String(flow.flow_id).padStart(3, '0') + ' (' + (flow.direction || '-') + ')') : '媒体概况';
       }
       box.innerHTML = '';
-      profileCards(mode, p).forEach(s => {
+      const cards = profileCards(mode, p);
+      cards.forEach(s => {
         const card = document.createElement('div');
         card.className = 'stat-card' + (s.warn ? ' warn' : '');
         const k = document.createElement('div'); k.className = 'k'; k.textContent = s.k;
@@ -1283,6 +1377,7 @@
         card.appendChild(k); card.appendChild(v);
         box.appendChild(card);
       });
+      window.dispatchEvent(new CustomEvent('workbench-metrics-change', { detail: { id: 'mediaProfileCards', values: cards } }));
 
       const hist = p.nalu_histogram || {};
       const histKeys = Object.keys(hist).sort((a,b) => hist[b] - hist[a]);
@@ -1672,6 +1767,11 @@
             { name: '音频', color: theme.secondary, values: bitrate.map(pt => pt.audio_kbps) }
           ]
         });
+        window.dispatchEvent(new CustomEvent('workbench-chart-change', { detail: {
+          id: 'chartBitrate', title: '瞬时码率趋势', subtitle: '视频与音频码率', unit: 'kbps',
+          values: bitrate.map(pt => ({ label: pt.sec + 's', video: pt.video_kbps, audio: pt.audio_kbps })),
+          series: [{ key: 'video', label: '视频', color: 'accent', type: 'area' }, { key: 'audio', label: '音频', color: 'secondary', type: 'line' }]
+        } }));
       }
       if(frameSizes.length > 0){
         renderSVGBarChart('chartFrameSize', frameSizes.map(pt => ({
@@ -1680,6 +1780,11 @@
           key: !!pt.key,
           tip: '帧 #' + pt.index + ' (' + (pt.key ? '关键帧 I' : '非关键帧') + ') · DTS: ' + pt.dts + ' ms · 大小: ' + fmtBytes(pt.bytes)
         })), 'B');
+        window.dispatchEvent(new CustomEvent('workbench-chart-change', { detail: {
+          id: 'chartFrameSize', title: '视频帧大小分布', subtitle: '红色为关键帧', unit: 'Bytes',
+          values: frameSizes.map(pt => ({ label: '#' + pt.index, bytes: pt.bytes, key: !!pt.key })),
+          series: [{ key: 'bytes', label: '帧大小', color: 'accent', type: 'bar' }]
+        } }));
       }
       if(deltas.length > 0){
         renderSVGLineChart('chartVideoDelta', {
@@ -1687,6 +1792,11 @@
           yUnit: 'ms',
           series: [{ name: 'ΔDTS', color: theme.accent, values: deltas }]
         });
+        window.dispatchEvent(new CustomEvent('workbench-chart-change', { detail: {
+          id: 'chartVideoDelta', title: '视频帧间隔 ΔDTS', unit: 'ms',
+          values: deltas.map((value, index) => ({ label: '#' + (index + 1), delta: value })),
+          series: [{ key: 'delta', label: 'ΔDTS', color: 'accent', type: 'line' }]
+        } }));
       }
       if(gops.length > 0){
         renderSVGLineChart('chartIInterval', {
@@ -1694,6 +1804,11 @@
           yUnit: 'ms',
           series: [{ name: 'GOP', color: theme.neutral, values: gops }]
         });
+        window.dispatchEvent(new CustomEvent('workbench-chart-change', { detail: {
+          id: 'chartIInterval', title: 'GOP / I 帧间隔', unit: 'ms',
+          values: gops.map((value, index) => ({ label: '#' + (index + 1), gop: value })),
+          series: [{ key: 'gop', label: 'GOP', color: 'neutral', type: 'line' }]
+        } }));
       }
       if(avSync.length > 0){
         renderSVGLineChart('chartAVSync', {
@@ -1702,6 +1817,11 @@
           minZero: false,
           series: [{ name: '音画偏移', color: theme.success, values: avSync.map(pt => pt.diff_ms) }]
         });
+        window.dispatchEvent(new CustomEvent('workbench-chart-change', { detail: {
+          id: 'chartAVSync', title: '音视频时间戳偏移', subtitle: '音频 − 视频', unit: 'ms',
+          values: avSync.map(pt => ({ label: pt.sec + 's', offset: pt.diff_ms })),
+          series: [{ key: 'offset', label: '音画偏移', color: 'success', type: 'line' }]
+        } }));
       }
     }
 
@@ -1726,6 +1846,7 @@
         card.innerHTML = '<div class="k">' + esc(s.k) + '</div><div class="v">' + esc(s.v) + '</div>';
         box.appendChild(card);
       });
+      window.dispatchEvent(new CustomEvent('workbench-metrics-change', { detail: { id: 'tsStatsCards', values: stats } }));
       section.style.display = '';
     }
 
@@ -1836,7 +1957,22 @@
       return { kind: 'frames', mode, rows, total, truncated: !!(flow.profile && flow.profile.frames_truncated) };
     }
 
-    function renderDetailTable(){
+    function renderDetailTable(animate = false){
+      const motionBefore = animate ? WorkbenchMotion.capture([...document.querySelectorAll('#tsPesBody tr, #rawFrameBody tr')]) : [];
+      const existingTS = new Map([...document.querySelectorAll('#tsPesBody tr[data-pes-index]')].map(row => [row.dataset.pesIndex, row]));
+      const existingFrames = new Map([...document.querySelectorAll('#rawFrameBody tr[data-frame-index]')].map(row => [row.dataset.frameIndex, row]));
+      const finishMotion = () => {
+        if(!animate) return;
+        WorkbenchMotion.flip(motionBefore, {mobile: 300, desktop: 200, stagger: 25, scale: false});
+        const previousElements = new Set(motionBefore.map(({element}) => element));
+        const config = WorkbenchMotion.timing(300, 200);
+        for(const row of document.querySelectorAll('#tsPesBody tr, #rawFrameBody tr')){
+          if(previousElements.has(row)) continue;
+          row.animate(config.reduced ? [{opacity: 0}, {opacity: 1}] : [
+            {opacity: 0}, {opacity: 0, offset: .5}, {opacity: 1},
+          ], config);
+        }
+      };
       const section = document.getElementById('rawFrameSection');
       const tsWrap = document.getElementById('tsPesWrap');
       const rawWrap = document.getElementById('rawFrameWrap');
@@ -1852,6 +1988,7 @@
         return;
       }
       section.style.display = '';
+      if(!animate) WorkbenchMotion.settlePill(document.getElementById('offlineMediaFilterTabs'), document.querySelector('#offlineMediaFilterTabs button.active'));
       if(anomalyBtn) anomalyBtn.style.display = (res.kind === 'ts') ? 'none' : '';
 
       const totalPages = Math.max(1, Math.ceil(res.rows.length / PAGE_SIZE));
@@ -1880,7 +2017,7 @@
         }else{
           trunc.style.display = 'none';
         }
-        body.innerHTML = '';
+        const outputRows = [];
         if(!pageRows.length){
           body.innerHTML = '<tr><td colspan="12" style="color:var(--muted)">当前筛选条件下无 PES 数据</td></tr>';
         }else{
@@ -1888,11 +2025,12 @@
             const it = entry.it;
             const origIdx = entry.origIdx;
             const canInspect = (it.stream_len || 0) > 0;
-            const tr = document.createElement('tr');
+            const tr = existingTS.get(String(origIdx)) || document.createElement('tr');
+            tr.dataset.pesIndex = String(origIdx);
             if(canInspect){
               tr.classList.add('clickable-row');
               tr.title = '点击打开 PES 逐帧深钻 Inspector';
-              tr.onclick = () => openPESInspector(origIdx);
+              tr.onclick = () => openPESInspector(origIdx, tr);
             }
             tr.innerHTML =
               '<td>' + esc(it.seq ?? (start + i + 1)) + '</td>' +
@@ -1912,16 +2050,18 @@
               btn.type = 'button';
               btn.className = 'btn secondary sm';
               btn.textContent = '深钻';
-              btn.onclick = ev => { ev.stopPropagation(); openPESInspector(origIdx); };
+              btn.onclick = ev => { ev.stopPropagation(); openPESInspector(origIdx, btn); };
               tdOp.appendChild(btn);
             }else{
               tdOp.textContent = '-';
             }
             tr.appendChild(tdOp);
-            body.appendChild(tr);
+            outputRows.push(tr);
           });
+          body.replaceChildren(...outputRows);
         }
         summary.textContent = 'TS PES 包列表（筛选命中 ' + res.rows.length + ' / 全量 ' + res.total + '，点击行深钻）';
+        finishMotion();
         return;
       }
 
@@ -1932,7 +2072,7 @@
       const summary = document.getElementById('rawFrameSummary');
       const showCTS = (res.mode !== 'annexb');
       head.innerHTML = '<tr><th>#</th><th>媒体</th><th>DTS (ms)</th><th>ΔDTS (ms)</th><th>PTS (ms)</th>' + (showCTS ? '<th>CTS (ms)</th>' : '') + '<th>长度</th><th>帧类型</th><th>操作</th></tr>';
-      body.innerHTML = '';
+      const outputRows = [];
       if(!pageRows.length){
         const cols = showCTS ? 9 : 8;
         body.innerHTML = '<tr><td colspan="' + cols + '" style="color:var(--muted)">当前筛选条件下无逐帧数据</td></tr>';
@@ -1941,12 +2081,13 @@
           const it = item.raw;
           const origIdx = item.seq - 1;
           const canInspect = !!it.stream_source && (it.stream_len || 0) > 0;
-          const tr = document.createElement('tr');
+          const tr = existingFrames.get(String(origIdx)) || document.createElement('tr');
+          tr.dataset.frameIndex = String(origIdx);
           if(item.isAnomaly) tr.classList.add('anomaly-row');
           if(canInspect){
             tr.classList.add('clickable-row');
             tr.title = '点击打开逐帧深钻 Inspector';
-            tr.onclick = () => openFrameInspector(origIdx);
+            tr.onclick = () => openFrameInspector(origIdx, tr);
           }
           const deltaStr = item.delta === null ? '-' : (item.delta < 0 ? (item.delta + ' (回退)') : (item.delta > 1000 ? (item.delta + ' (间隔大)') : String(item.delta)));
           let ftHtml = esc(it.frame_type || '-');
@@ -1969,15 +2110,17 @@
             btn.type = 'button';
             btn.className = 'btn secondary sm';
             btn.textContent = '深钻';
-            btn.onclick = ev => { ev.stopPropagation(); openFrameInspector(origIdx); };
+            btn.onclick = ev => { ev.stopPropagation(); openFrameInspector(origIdx, btn); };
             tdOp.appendChild(btn);
           }else{
             tdOp.textContent = '-';
           }
           tr.appendChild(tdOp);
-          body.appendChild(tr);
+          outputRows.push(tr);
         });
+        body.replaceChildren(...outputRows);
       }
+      finishMotion();
       summary.textContent = res.truncated && currentOfflineFilter === 'all'
         ? ('音视频帧明细（明细保留前 ' + res.rows.length + ' / 全量 ' + res.total + ' 帧，点击任意行深钻）')
         : ('音视频帧明细（当前筛选 ' + res.rows.length + ' 帧，点击任意行深钻）');
@@ -2209,6 +2352,7 @@
         (it.sub ? '<div class="stat-sub">' + esc(it.sub) + '</div>' : '') +
         '</div>'
       ).join('');
+      window.dispatchEvent(new CustomEvent('workbench-metrics-change', { detail: { id: 'rtpStatsCards', values: items } }));
     }
 
     function resetFFmpegTools(flow){
@@ -2415,10 +2559,14 @@
       const panel = document.getElementById('comparePanel');
       if(!panel) return;
       const next = (forceShow === undefined) ? (panel.style.display === 'none') : Boolean(forceShow);
-      panel.style.display = next ? '' : 'none';
+      const context = [...document.getElementById('main').children];
+      WorkbenchMotion.reflow(context, () => {
+        panel.style.display = next ? '' : 'none';
+        if(next) refreshCompareSelectors();
+      }, {mobile: 300, desktop: 200, scale: false});
       if(next){
-        refreshCompareSelectors();
-        panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        panel.animate([{opacity: 0}, {opacity: 0, offset: .45}, {opacity: 1}], WorkbenchMotion.timing(300, 200));
+        panel.scrollIntoView(WorkbenchMotion.scrollOptions('start'));
       }
     }
 
@@ -2634,19 +2782,33 @@
       }
     }
 
-    function setMP4PanelTab(tab){
-      mp4PanelTab = (tab === 'report') ? 'report' : 'boxes';
+    function setMP4PanelTab(tab, animate = true){
+      const next = (tab === 'report') ? 'report' : 'boxes';
+      if(next === mp4PanelTab && !offlineMP4Motion.pending && animate) return;
       const bPane = document.getElementById('mp4BoxTreePane');
       const rPane = document.getElementById('mp4TextReportPane');
       const tB = document.getElementById('mp4TabBoxes');
       const tR = document.getElementById('mp4TabReport');
-      if(bPane) bPane.style.display = mp4PanelTab === 'boxes' ? '' : 'none';
-      if(rPane) rPane.style.display = mp4PanelTab === 'report' ? '' : 'none';
-      if(tB) tB.classList.toggle('active', mp4PanelTab === 'boxes');
-      if(tR) tR.classList.toggle('active', mp4PanelTab === 'report');
-      if(mp4PanelTab === 'report'){
-        loadMP4ReportText();
+      const target = next === 'boxes' ? tB : tR;
+      const mutate = () => {
+        mp4PanelTab = next;
+        if(bPane) bPane.style.display = next === 'boxes' ? '' : 'none';
+        if(rPane) rPane.style.display = next === 'report' ? '' : 'none';
+        if(tB) tB.classList.toggle('active', next === 'boxes');
+        if(tR) tR.classList.toggle('active', next === 'report');
+        if(next === 'report') loadMP4ReportText();
+      };
+      if(!animate){
+        offlineMP4Motion.revision++;
+        offlineMP4Motion.pending = false;
+        WorkbenchMotion.capture([bPane, rPane]);
+        mutate();
+        WorkbenchMotion.settlePill(document.querySelector('.mp4-panel-tabs'), target);
+        return;
       }
+      const from = mp4PanelTab === 'boxes' ? bPane : rPane;
+      const to = next === 'boxes' ? bPane : rPane;
+      transitionOfflinePane(offlineMP4Motion, from, to, document.querySelector('.mp4-panel-tabs'), target, mutate, next === 'report' ? 1 : -1);
     }
 
     function setupMP4ReportPreview(taskId, flow){
@@ -2663,7 +2825,7 @@
       if(box){ box.style.display = 'none'; box.textContent = ''; }
       if(hint){ hint.textContent = rel ? '切换到文本报告标签后自动加载前 500 行预览。' : '当前任务无 mp4_report.txt 产物。'; }
       if(filterEl) filterEl.value = '';
-      setMP4PanelTab('boxes');
+      setMP4PanelTab('boxes', false);
       loadMP4BoxTree(taskId);
     }
 
@@ -2749,12 +2911,12 @@
       const next = new Set();
       collectAllMP4Paths(mp4BoxTreeData.boxes || [], '0', next);
       mp4BoxExpanded = next;
-      renderMP4BoxTree();
+      renderMP4BoxTree(true);
     }
 
     function collapseAllMP4Boxes(){
       mp4BoxExpanded = new Set();
-      renderMP4BoxTree();
+      renderMP4BoxTree(true);
     }
 
     function filterMP4Boxes(nodes, query, prefix){
@@ -2774,11 +2936,12 @@
       return out;
     }
 
-    function renderMP4BoxTree(){
+    function renderMP4BoxTree(animate = false){
       const wrap = document.getElementById('mp4BoxTreeWrap');
       const meta = document.getElementById('mp4BoxTreeMeta');
       const filterEl = document.getElementById('mp4BoxSearch');
       if(!wrap || !mp4BoxTreeData) return;
+      const revision = ++mp4BoxMotionRevision;
       const tree = mp4BoxTreeData;
       const query = filterEl ? filterEl.value.trim() : '';
 
@@ -2792,20 +2955,19 @@
       }
 
       const items = filterMP4Boxes(tree.boxes || [], query, '0');
-      if(!items.length){
-        wrap.innerHTML = '<div class="empty-state">' + (query ? '没有匹配该关键字的 Box' : '未解析到 Box') + '</div>';
-        return;
-      }
-
-      const frag = document.createDocumentFragment();
+      const previousRows = [...wrap.querySelectorAll('.box-row[data-box-key]')];
+      const before = animate ? WorkbenchMotion.capture(previousRows) : [];
+      const existing = new Map(previousRows.map(row => [row.dataset.boxKey, row]));
+      const outputRows = [];
       function buildNode(item, depth){
         const n = item.node;
         const hasKids = item.children && item.children.length > 0;
         const isOpen = query ? true : mp4BoxExpanded.has(item.key);
 
-        const row = document.createElement('div');
-        row.className = 'box-row' + (n.highlight ? (' hl-' + n.highlight) : '');
-        row.style.paddingLeft = (8 + depth * 18) + 'px';
+        const fresh = document.createElement('div');
+        fresh.className = 'box-row' + (n.highlight ? (' hl-' + n.highlight) : '');
+        fresh.dataset.boxKey = item.key;
+        fresh.style.paddingLeft = (8 + depth * 18) + 'px';
 
         const tog = document.createElement('button');
         tog.type = 'button';
@@ -2816,63 +2978,183 @@
           tog.onclick = () => {
             if(mp4BoxExpanded.has(item.key)) mp4BoxExpanded.delete(item.key);
             else mp4BoxExpanded.add(item.key);
-            renderMP4BoxTree();
+            renderMP4BoxTree(true);
           };
         }
-        row.appendChild(tog);
+        fresh.appendChild(tog);
 
         const typeSpan = document.createElement('span');
         typeSpan.className = 'box-type';
         typeSpan.textContent = n.type || '????';
-        row.appendChild(typeSpan);
+        fresh.appendChild(typeSpan);
 
         const pct = Math.max(0, Math.min(100, Number(n.percent || 0)));
         const bar = document.createElement('span');
         bar.className = 'box-bar';
         bar.title = pct.toFixed(2) + '%';
         bar.innerHTML = '<span class="box-bar-fill" style="width:' + Math.max(pct > 0 ? 2 : 0, pct).toFixed(1) + '%"></span>';
-        row.appendChild(bar);
+        fresh.appendChild(bar);
 
         const sizeSpan = document.createElement('span');
         sizeSpan.className = 'box-size';
         sizeSpan.textContent = fmtBytes(n.size || 0) + ' (' + pct.toFixed(1) + '%)';
-        row.appendChild(sizeSpan);
+        fresh.appendChild(sizeSpan);
 
         const offSpan = document.createElement('span');
         offSpan.className = 'box-off';
         offSpan.textContent = '@0x' + Number(n.offset || 0).toString(16);
-        row.appendChild(offSpan);
+        fresh.appendChild(offSpan);
 
         const sumSpan = document.createElement('span');
         sumSpan.className = 'box-summary';
         sumSpan.textContent = n.summary || '';
-        row.appendChild(sumSpan);
+        fresh.appendChild(sumSpan);
 
         if(n.highlight_reason){
           const hl = document.createElement('span');
           hl.className = 'pill warn';
           hl.textContent = n.highlight_reason;
-          row.appendChild(hl);
+          fresh.appendChild(hl);
         }
 
-        frag.appendChild(row);
+        const row = existing.get(item.key);
+        if(row){
+          row.replaceChildren(...fresh.childNodes);
+          row.className = fresh.className;
+          row.style.paddingLeft = fresh.style.paddingLeft;
+          outputRows.push(row);
+        }else{
+          outputRows.push(fresh);
+        }
         if(hasKids && isOpen){
           item.children.forEach(c => buildNode(c, depth + 1));
         }
       }
       items.forEach(it => buildNode(it, 0));
-      wrap.innerHTML = '';
-      wrap.appendChild(frag);
+      const nextKeys = new Set(outputRows.map(row => row.dataset.boxKey));
+      const config = WorkbenchMotion.timing(300, 200);
+      const wrapRect = wrap.getBoundingClientRect();
+      const visible = row => {
+        const rect = row.getBoundingClientRect();
+        return rect.bottom >= wrapRect.top && rect.top <= wrapRect.bottom;
+      };
+      const exits = animate && !config.reduced ? previousRows.filter(row => !nextKeys.has(row.dataset.boxKey) && visible(row)).slice(0, 60).map(row =>
+        row.animate([{opacity: Number(getComputedStyle(row).opacity)}, {opacity: 0}], {...config, duration: config.duration * .3, fill: 'forwards'}).finished
+      ) : [];
+      const commit = () => {
+        if(revision !== mp4BoxMotionRevision) return;
+        if(!outputRows.length){
+          wrap.innerHTML = '<div class="empty-state">' + (query ? '没有匹配该关键字的 Box' : '未解析到 Box') + '</div>';
+          WorkbenchMotion.fade(wrap.firstElementChild, true, config);
+          return;
+        }
+        wrap.replaceChildren(...outputRows);
+        if(!animate) return;
+        const moving = before.filter(({rect}) => rect.bottom >= wrapRect.top && rect.top <= wrapRect.bottom).slice(0, 100);
+        WorkbenchMotion.flip(moving, {mobile: 300, desktop: 200, stagger: 20, scale: false});
+        for(const row of outputRows.filter(row => !existing.has(row.dataset.boxKey) && visible(row)).slice(0, 60)){
+          row.animate(config.reduced ? [{opacity: 0}, {opacity: 1}] : [
+            {opacity: 0}, {opacity: 0, offset: .5}, {opacity: 1},
+          ], config);
+        }
+      };
+      if(!animate || config.reduced || !exits.length) commit();
+      else Promise.allSettled(exits).then(commit);
     }
 
     // ==================== 逐帧深钻 Inspector 抽屉 ====================
-    function closeInspector(){
-      const d = document.getElementById('inspectorDrawer');
-      if(d) d.classList.remove('open');
-      inspectorState = null;
+    function inspectorTransform(from, to){
+      const sx = from.width && to.width ? from.width / to.width : 1;
+      const sy = from.height && to.height ? from.height / to.height : 1;
+      return `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${sx}, ${sy})`;
     }
 
-    async function openFrameInspector(frameIdx){
+    function openInspectorSurface(trigger){
+      const drawer = document.getElementById('inspectorDrawer');
+      const panel = drawer?.querySelector('.drawer-panel');
+      const body = document.getElementById('inspectorBody');
+      if(!drawer || !panel) return;
+      const wasOpen = drawer.classList.contains('open');
+      const previousPhase = inspectorPhase;
+      const current = wasOpen ? panel.getBoundingClientRect() : null;
+      for(const element of [panel, drawer, body]){
+        if(element) for(const animation of element.getAnimations()) animation.cancel();
+      }
+      const row = trigger?.closest?.('tr');
+      if(row){
+        inspectorSource = row;
+        inspectorSourceRect = row.getBoundingClientRect();
+        inspectorReturnFocus = trigger.matches?.('button') ? trigger : row.querySelector('button');
+      }
+      const revision = ++inspectorRevision;
+      inspectorPhase = 'open';
+      drawer.classList.add('open');
+      drawer.setAttribute('aria-hidden', 'false');
+      const main = document.getElementById('main');
+      main.inert = true;
+      main.setAttribute('aria-hidden', 'true');
+      const destination = panel.getBoundingClientRect();
+      const config = WorkbenchMotion.timing(420, 280, 'cubic-bezier(.32,.72,0,1)');
+      const from = current?.width ? current : inspectorSourceRect;
+      if(from && destination.width && destination.height){
+        panel.animate(config.reduced ? [{opacity: 0}, {opacity: 1}] : [
+          {transform: inspectorTransform(from, destination), transformOrigin: 'top left'},
+          {transform: 'translate(0, 0) scale(1, 1)', transformOrigin: 'top left'},
+        ], config);
+      }
+      drawer.animate([
+        {backgroundColor: 'rgb(17 20 24 / 0)'},
+        {backgroundColor: 'rgb(17 20 24 / .42)'},
+      ], config);
+      if(body && !(wasOpen && previousPhase === 'open')){
+        body.animate(config.reduced ? [{opacity: 0}, {opacity: 1}] : [
+          {opacity: 0}, {opacity: 0, offset: .52}, {opacity: 1},
+        ], config);
+      }else if(body && trigger){
+        WorkbenchMotion.fade(body, true, {mobile: 180, desktop: 120});
+      }
+      if(!wasOpen) document.getElementById('close-inspector')?.focus({preventScroll: true});
+      return revision;
+    }
+
+    function closeInspector(){
+      const drawer = document.getElementById('inspectorDrawer');
+      const panel = drawer?.querySelector('.drawer-panel');
+      if(!drawer?.classList.contains('open') || !panel) return;
+      const revision = ++inspectorRevision;
+      inspectorPhase = 'closing';
+      inspectorState = null;
+      const current = panel.getBoundingClientRect();
+      for(const element of [panel, drawer, document.getElementById('inspectorBody')]){
+        if(element) for(const animation of element.getAnimations()) animation.cancel();
+      }
+      const target = inspectorSource?.isConnected ? inspectorSource.getBoundingClientRect() : inspectorSourceRect;
+      const config = WorkbenchMotion.timing(420, 280, 'cubic-bezier(.32,.72,0,1)');
+      const keyframes = target && !config.reduced ? [
+        {transform: 'translate(0, 0) scale(1, 1)', transformOrigin: 'top left'},
+        {transform: inspectorTransform(target, current), transformOrigin: 'top left'},
+      ] : [{opacity: 1}, {opacity: 0}];
+      const animation = panel.animate(keyframes, config);
+      drawer.animate([
+        {backgroundColor: 'rgb(17 20 24 / .42)'},
+        {backgroundColor: 'rgb(17 20 24 / 0)'},
+      ], config);
+      const body = document.getElementById('inspectorBody');
+      body?.animate([{opacity: 1}, {opacity: 0}], {...config, duration: Math.max(1, config.duration * .35), fill: 'forwards'});
+      animation.finished.then(() => {
+        if(revision !== inspectorRevision || inspectorPhase !== 'closing') return;
+        drawer.classList.remove('open');
+        drawer.setAttribute('aria-hidden', 'true');
+        const main = document.getElementById('main');
+        main.inert = false;
+        main.removeAttribute('aria-hidden');
+        inspectorPhase = 'closed';
+        const focusTarget = inspectorReturnFocus;
+        if(focusTarget?.isConnected) focusTarget.focus({preventScroll: true});
+      }).catch(() => {});
+    }
+
+    async function openFrameInspector(frameIdx, trigger){
       if(!currentId) return;
       inspectorState = {
         taskId: currentId,
@@ -2883,18 +3165,17 @@
         activeNaluIdx: -1,
         data: null
       };
-      const drawer = document.getElementById('inspectorDrawer');
       const title = document.getElementById('inspectorTitle');
       const sub = document.getElementById('inspectorSub');
       const body = document.getElementById('inspectorBody');
       if(title) title.textContent = '逐帧深钻 · 帧 #' + (frameIdx + 1);
       if(sub) sub.textContent = '读取原始帧字节并解析 NALU / SPS / PPS / SEI / Hex 中…';
       if(body) body.innerHTML = '<div class="empty-state">解析中…</div>';
-      if(drawer) drawer.classList.add('open');
+      openInspectorSurface(trigger);
       await fetchAndRenderInspector();
     }
 
-    async function openPESInspector(pesIdx){
+    async function openPESInspector(pesIdx, trigger){
       if(!currentId) return;
       inspectorState = {
         taskId: currentId,
@@ -2905,14 +3186,13 @@
         activeNaluIdx: -1,
         data: null
       };
-      const drawer = document.getElementById('inspectorDrawer');
       const title = document.getElementById('inspectorTitle');
       const sub = document.getElementById('inspectorSub');
       const body = document.getElementById('inspectorBody');
       if(title) title.textContent = 'TS PES 深钻 · PES #' + (pesIdx + 1);
       if(sub) sub.textContent = '读取 PID 裸流字节并解析中…';
       if(body) body.innerHTML = '<div class="empty-state">解析中…</div>';
-      if(drawer) drawer.classList.add('open');
+      openInspectorSurface(trigger);
       await fetchAndRenderInspector();
     }
 
@@ -3211,7 +3491,7 @@
       if(body) body.innerHTML = parts.join('');
     }
 
-    function renderFocusedFlow(){
+    function renderFocusedFlow(animate = false){
       if(!currentData) return;
       const task = currentData.task || {};
       const mode = String(task.mode || '').toLowerCase();
@@ -3224,7 +3504,7 @@
       renderMediaProfile(mode, flow);
       resetFFmpegTools(flow);
       renderCharts(flow);
-      renderDetailTable();
+      renderDetailTable(animate);
       if(mode === 'flv') renderFLVMetadata(flow);
       else document.getElementById('flvMetadataSection').style.display = 'none';
       setupRTSPSignalingPreview(task.id, flow);
@@ -3232,7 +3512,58 @@
       else document.getElementById('mp4ReportSection').style.display = 'none';
     }
 
-    async function show(id){
+    function animateOfflineDetailArrival(id){
+      const pending = pendingOfflineDetailMotion;
+      if(!pending || pending.id !== id) return;
+      pendingOfflineDetailMotion = null;
+      const detail = document.getElementById('detail');
+      const card = detail.querySelector('.card');
+      const title = document.getElementById('detailHeaderTitle');
+      title.style.opacity = '';
+      if(!pending.animate) return;
+      const config = WorkbenchMotion.timing(450, 280, 'cubic-bezier(.32,.72,0,1)');
+      if(pending.sourceRect && !config.reduced){
+        WorkbenchMotion.flip([{element: card, rect: pending.sourceRect}], {
+          mobile: 450,
+          desktop: 280,
+          easing: 'cubic-bezier(.32,.72,0,1)',
+        });
+      }else{
+        WorkbenchMotion.fade(card, true, config);
+      }
+      for(const section of card.children){
+        if(section.classList.contains('detail-header')) continue;
+        section.animate(config.reduced ? [{opacity: 0}, {opacity: 1}] : [
+          {opacity: 0}, {opacity: 0, offset: .52}, {opacity: 1},
+        ], config);
+      }
+      title.focus({preventScroll: true});
+    }
+
+    async function show(id, animate = true){
+      const sourceRow = document.querySelector(`#tbody tr[data-task-id="${CSS.escape(id)}"]`);
+      const sourceRect = animate ? sourceRow?.getBoundingClientRect() : null;
+      const detailElement = document.getElementById('detail');
+      const oldCard = detailElement.querySelector('.card');
+      const animated = animate && id !== currentId;
+      const revision = ++offlineDetailMotionRevision;
+      const startOpacity = Number(getComputedStyle(oldCard).opacity);
+      WorkbenchMotion.capture([oldCard]);
+      const config = WorkbenchMotion.timing(450, 280, 'cubic-bezier(.32,.72,0,1)');
+      pendingOfflineDetailMotion = {id, sourceRect, animate: animated};
+      if(animated && oldCard.getClientRects().length && !config.reduced){
+        offlineDetailMotionGate = oldCard.animate([{opacity: startOpacity}, {opacity: 0}], {
+          ...config,
+          duration: config.duration * .3,
+          fill: 'forwards',
+        }).finished.catch(() => {}).then(() => {
+          if(revision !== offlineDetailMotionRevision) return;
+          detailElement.style.display = 'none';
+          document.getElementById('detailHeaderTitle').style.opacity = '0';
+        });
+      }else{
+        offlineDetailMotionGate = Promise.resolve();
+      }
       currentId = id;
       currentPage = 1;
       loadedMP4ReportKey = '';
@@ -3241,13 +3572,25 @@
         mp4BoxTreeData = null;
         mp4BoxTreeTaskId = '';
       }
-      const res = await fetch('/api/offline/tasks/' + encodeURIComponent(id));
+      let res;
+      try{
+        res = await fetch('/api/offline/tasks/' + encodeURIComponent(id));
+      }catch(error){
+        if(currentId === id){
+          pendingOfflineDetailMotion = null;
+          document.getElementById('detailHeaderTitle').style.opacity = '';
+        }
+        throw error;
+      }
       if(currentId !== id) return;
       if(!res.ok){
+        pendingOfflineDetailMotion = null;
+        document.getElementById('detailHeaderTitle').style.opacity = '';
         setRunHint('无法读取离线任务（HTTP ' + res.status + '）。');
         return;
       }
       const data = await res.json();
+      await offlineDetailMotionGate;
       if(currentId !== id) return;
       currentData = data;
       document.getElementById('detail').style.display = 'block';
@@ -3432,6 +3775,7 @@
 
       renderFocusedFlow();
       await loadTasks();
+      animateOfflineDetailArrival(id);
     }
 
     window.addEventListener('resize', () => {
@@ -3439,7 +3783,25 @@
       Object.keys(compareCharts).forEach(k => { if(compareCharts[k]) try{ compareCharts[k].resize(); }catch(_){} });
     });
     window.addEventListener('keydown', e => {
-      if(e.key === 'Escape') closeInspector();
+      const drawer = document.getElementById('inspectorDrawer');
+      if(!drawer?.classList.contains('open')) return;
+      if(e.key === 'Escape'){
+        e.preventDefault();
+        closeInspector();
+        return;
+      }
+      if(e.key !== 'Tab') return;
+      const controls = [...drawer.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+        .filter(control => !control.disabled && control.getClientRects().length);
+      const first = controls[0];
+      const last = controls.at(-1);
+      if(e.shiftKey && document.activeElement === first){
+        e.preventDefault();
+        last?.focus();
+      }else if(!e.shiftKey && document.activeElement === last){
+        e.preventDefault();
+        first?.focus();
+      }
     });
     window.addEventListener('workbench-theme-change', () => {
       if(currentData) renderCharts(activeFlow());
@@ -3453,6 +3815,19 @@
       event.preventDefault();
       void submitTask();
     });
+    const offlinePillGroups = ['.source-tabs', '.mp4-panel-tabs', '#offlineMediaFilterTabs'];
+    for(const selector of offlinePillGroups){
+      const group = document.querySelector(selector);
+      if(!group) continue;
+      WorkbenchMotion.ensurePill(group);
+      WorkbenchMotion.settlePill(group, group.querySelector('button.active'));
+    }
+    window.addEventListener('resize', () => {
+      for(const selector of offlinePillGroups){
+        const group = document.querySelector(selector);
+        if(group) WorkbenchMotion.settlePill(group, group.querySelector('button.active'));
+      }
+    });
     initDropzone();
     const modeEl = document.getElementById('mode');
     if(modeEl) modeEl.addEventListener('change', updateModeHint);
@@ -3462,7 +3837,9 @@
 
     const requestedTask = new URLSearchParams(location.search).get('task');
     if(requestedTask && /^[A-Za-z0-9_-]{1,128}$/.test(requestedTask)){
-      show(requestedTask).catch(() => setRunHint('无法连接离线解析服务。'));
+      window.addEventListener('DOMContentLoaded', () => {
+        show(requestedTask, false).catch(() => setRunHint('无法连接离线解析服务。'));
+      }, { once: true });
     }
   </script>
 </body>

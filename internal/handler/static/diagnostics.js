@@ -384,6 +384,9 @@ let currentModel = null;
 let currentExplanation;
 let modelConfigRequest = 0;
 let detailRequest = 0;
+let reportMotionRevision = 0;
+let reportMotionGate = null;
+let pendingReportMotion = null;
 let activePlayer;
 const finalizingPlayers = new Set();
 const selectedStalls = new Map();
@@ -613,6 +616,7 @@ function renderHistory() {
         const protocol = protocolLabel(run.protocol, run.origin);
         const button = element('button', diagnosticOrigin(run.protocol, run.origin) || protocol);
         button.type = 'button';
+        button.dataset.runId = run.id;
         if (run.id === currentID) button.setAttribute('aria-current', 'true');
         const when = new Date(run.created_at).toLocaleString();
         const mode = run.mode === 'replay' ? '导入复盘' : (protocols[run.protocol]?.receive ? '收包' : '拉流');
@@ -707,12 +711,12 @@ function renderEvidence(protocol, events) {
 function showFinding(id) {
     const finding = node(id);
     if (!finding) return;
-    finding.open = true;
+    WorkbenchMotion.toggleDetails(finding, true);
     for (let parent = finding.parentElement; parent; parent = parent.parentElement) {
-        if (parent.tagName === 'DETAILS') parent.open = true;
+        if (parent.tagName === 'DETAILS') WorkbenchMotion.toggleDetails(parent, true);
     }
     finding.querySelector('summary')?.focus({ preventScroll: true });
-    finding.scrollIntoView({ block: 'nearest' });
+    finding.scrollIntoView(WorkbenchMotion.scrollOptions('nearest'));
 }
 
 function renderTrace(findings, elapsed) {
@@ -754,6 +758,9 @@ function renderMetrics(id, values) {
         const item = element('div', '');
         item.append(element('dt', label), element('dd', value ?? '—'));
         return item;
+    }));
+    window.dispatchEvent(new CustomEvent('workbench-metrics-change', {
+        detail: { id, values: values.map(([label, value]) => ({ label, value })) },
     }));
 }
 
@@ -2205,6 +2212,16 @@ function renderThroughput(report) {
     if (chartHost) {
         const chartEl = renderThroughputChart(throughput);
         chartHost.replaceChildren(...(chartEl ? [chartEl] : []));
+        window.dispatchEvent(new CustomEvent('workbench-chart-change', {
+            detail: {
+                id: 'throughput-chart',
+                title: '每秒网络吞吐曲线',
+                subtitle: `均值 ${throughput.average_network_kbps.toFixed(1)} kb/s`,
+                unit: 'kb/s',
+                values: (throughput.samples || []).map(sample => ({ label: `${sample.second}s`, network: sample.network_kbps })),
+                series: [{ key: 'network', label: '网络吞吐', color: 'accent', type: 'area' }],
+            },
+        }));
     }
     node('throughput-samples').replaceChildren(renderTable(['秒', '有效时长', '网络字节', '媒体字节', '视频字节', '音频字节', '网络吞吐'],
         (throughput.samples || []).map(sample => [sample.second, time(sample.duration_ms), bytes(sample.network_bytes), bytes(sample.media_bytes), bytes(sample.video_bytes), bytes(sample.audio_bytes), sample.network_kbps.toFixed(1) + ' kb/s'])));
@@ -2530,10 +2547,18 @@ function renderDetail(detail) {
         currentComparison = null;
     }
     const observed = detail.report?.manifest.observation;
-    const parts = [diagnosticOrigin(protocol, detail.origin), statusLabels[detail.status] || detail.status];
+    const origin = diagnosticOrigin(protocol, detail.origin);
+    const source = protocol === 'hls' && origin ? `播放主机 ${origin}` : origin;
+    const parts = [source, statusLabels[detail.status] || detail.status];
     if (observed) {
-        parts.push(`${(observed.elapsed_ms / 1000).toFixed(2)} 秒`, endLabels[observed.end_reason] || observed.end_reason);
-        if (observed.http_status) parts.push('HTTP ' + observed.http_status);
+        parts.push(`${(observed.elapsed_ms / 1000).toFixed(2)} 秒`);
+        if (protocol === 'hls') {
+            if (observed.http_status) parts.push(`入口清单 HTTP ${observed.http_status}`);
+            parts.push(hlsSummaryEnd(detail.report, observed));
+        } else {
+            parts.push(endLabels[observed.end_reason] || observed.end_reason);
+            if (observed.http_status) parts.push('HTTP ' + observed.http_status);
+        }
     }
     if (detail.error) parts.push(detail.error);
     const summary = parts.filter(Boolean).join(' · ');
@@ -2555,14 +2580,56 @@ function renderDetail(detail) {
     renderExplanation(detail.explanation);
 }
 
+function hlsSummaryEnd(report, observed) {
+    const end = endLabels[observed.end_reason] || observed.end_reason;
+    if (observed.end_reason !== 'http_status' || observed.http_status !== 200) return end;
+    const failed = (report.findings || [])
+        .filter(finding => finding.code === 'hls_playlist_fetch_failed')
+        .flatMap(finding => finding.evidence || [])
+        .find(event => event.rendition === 'main' && event.http_status > 0 && event.http_status !== 200);
+    if (!failed) return end;
+    const playlist = Number.isInteger(report.manifest.hls_variant) || report.hls?.rendition_bandwidth > 0 ? '变体清单' : '媒体清单';
+    return `${playlist} HTTP ${failed.http_status}`;
+}
+
+function animateReportArrival(id) {
+    const pending = pendingReportMotion;
+    if (!pending || pending.id !== id) return;
+    pendingReportMotion = null;
+    const heading = node('result-heading');
+    heading.style.opacity = '';
+    if (!pending.animate) return;
+    const config = WorkbenchMotion.timing(390, 260, 'cubic-bezier(.32,.72,0,1)');
+    if (pending.sourceRect && !config.reduced) {
+        WorkbenchMotion.flip([{element: heading, rect: pending.sourceRect}], {
+            mobile: 390,
+            desktop: 260,
+            easing: 'cubic-bezier(.32,.72,0,1)',
+        });
+    } else {
+        WorkbenchMotion.fade(heading, true, config);
+    }
+    for (const element of [node('summary'), node('report')]) {
+        if (element.hidden) continue;
+        element.animate(config.reduced ? [{opacity: 0}, {opacity: 1}] : [
+            {opacity: 0}, {opacity: 0, offset: .5}, {opacity: 1},
+        ], config);
+    }
+    if (pending.focus) heading.focus({preventScroll: true});
+}
+
 async function refreshDetail(id) {
     const request = ++detailRequest;
     clearTimeout(activePoll);
     try {
         const detail = await api(runPath(id));
         if (id !== currentID || request !== detailRequest) return;
+        const gate = reportMotionGate;
+        if (gate) await gate;
+        if (id !== currentID || request !== detailRequest) return;
         const previousStatus = currentStatus;
         renderDetail(detail);
+        animateReportArrival(id);
         if (detail.status === 'running') {
             activePoll = setTimeout(() => refreshDetail(id), 850);
         } else {
@@ -2572,12 +2639,24 @@ async function refreshDetail(id) {
         }
     } catch (err) {
         if (id !== currentID || request !== detailRequest) return;
+        pendingReportMotion = null;
+        node('result-heading').style.opacity = '';
         message(err.message, true);
         if (currentAutomaticRunning || activePlayer?.id === id || (currentMode !== 'replay' && currentReport?.stall_investigations?.some((item) => ['queued', 'running'].includes(item.status)))) activePoll = setTimeout(() => refreshDetail(id), 1000);
     }
 }
 
-function selectRun(id) {
+function selectRun(id, animate = true) {
+    const sourceButton = document.querySelector(`#runs button[data-run-id="${CSS.escape(id)}"]`);
+    const sourceRect = animate ? sourceButton?.getBoundingClientRect() : null;
+    const heading = node('result-heading');
+    const report = node('report');
+    const animated = animate && id !== currentID;
+    const revision = ++reportMotionRevision;
+    const startOpacities = new Map([heading, report].map(element => [element, Number(getComputedStyle(element).opacity)]));
+    WorkbenchMotion.capture([heading, report]);
+    const config = WorkbenchMotion.timing(390, 260, 'cubic-bezier(.32,.72,0,1)');
+    pendingReportMotion = {id, sourceRect, animate: animated, focus: animated};
     if (activePlayer && activePlayer.id !== id) stopPlayback(activePlayer);
     if (node('player-preview').dataset.runId !== id) node('player-preview').hidden = true;
     currentID = id;
@@ -2587,10 +2666,28 @@ function selectRun(id) {
     currentReport = null;
     node('stall-investigation-results').replaceChildren();
     history.replaceState(null, '', '#' + id);
-    node('report').hidden = true;
     node('stop').hidden = true;
     node('summary').textContent = '正在加载记录…';
     renderHistory();
+
+    if (!animated || config.reduced) {
+        report.hidden = true;
+        heading.style.opacity = '';
+        reportMotionGate = Promise.resolve();
+    } else {
+        const exits = [heading, report].filter(element => element === heading || !element.hidden).map(element =>
+            element.animate([{opacity: startOpacities.get(element)}, {opacity: 0}], {
+                ...config,
+                duration: config.duration * .3,
+                fill: 'forwards',
+            }).finished
+        );
+        reportMotionGate = Promise.allSettled(exits).then(() => {
+            if (revision !== reportMotionRevision) return;
+            report.hidden = true;
+            heading.style.opacity = '0';
+        });
+    }
     return refreshDetail(id);
 }
 
@@ -3125,7 +3222,7 @@ async function initialize() {
         await refreshHistory();
         const hash = location.hash.slice(1);
         const id = /^[0-9a-f]{32}$/.test(hash) ? hash : runs[0]?.id;
-        if (id) await selectRun(id);
+        if (id) await selectRun(id, false);
     } catch (err) {
         message(err.message, true);
     }

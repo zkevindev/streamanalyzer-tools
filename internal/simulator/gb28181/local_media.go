@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"streamanalyzer/internal/simulator/mediafile"
@@ -25,6 +27,9 @@ var ErrVideoTooLarge = errors.New("本地视频超过 512 MiB")
 const localVideoFormats = "mov,matroska,webm,flv,mpegts,avi,mpeg"
 
 type SourceInfo struct {
+	StreamURL   string `json:"stream_url,omitempty"`
+	Reconnects  uint64 `json:"reconnects,omitempty"`
+	Error       string `json:"error,omitempty"`
 	Filename    string `json:"filename,omitempty"`
 	VideoCodec  string `json:"video_codec,omitempty"`
 	OutputCodec string `json:"output_codec,omitempty"`
@@ -33,6 +38,9 @@ type SourceInfo struct {
 }
 
 type localMedia struct {
+	live       bool
+	reconnects atomic.Uint64
+	lastError  atomic.Value
 	info       SourceInfo
 	path       string
 	ffmpeg     string
@@ -89,16 +97,63 @@ func prepareLocalMedia(ctx context.Context, name, audio string, input io.Reader)
 	return profile, nil
 }
 
+func prepareLiveMedia(ctx context.Context, rawURL, audio string) (*localMedia, error) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return nil, errors.New("实时源地址无效")
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "rtsp", "rtsps", "rtmp", "rtmps", "srt":
+	default:
+		return nil, errors.New("实时源仅支持 RTSP、RTMP 或 SRT 地址")
+	}
+	if parsed.Host == "" || parsed.User != nil && parsed.User.Username() == "" {
+		return nil, errors.New("实时源缺少有效主机")
+	}
+	switch audio {
+	case "":
+		audio = "g711a"
+	case "g711a", "g711u", "none":
+	default:
+		return nil, errors.New("请选择 G.711 A-law、G.711 μ-law 或仅视频")
+	}
+	ffmpeg, err := mediafile.FindTool("ffmpeg", "")
+	if err != nil {
+		return nil, err
+	}
+	ffprobe, err := mediafile.FindTool("ffprobe", filepath.Dir(ffmpeg))
+	if err != nil {
+		return nil, err
+	}
+	if parsed.User != nil {
+		parsed.User = url.User(parsed.User.Username())
+	}
+	redacted := parsed.String()
+	profile := &localMedia{live: true, path: strings.TrimSpace(rawURL), ffmpeg: ffmpeg, videoIndex: -1, audioIndex: -1,
+		info: SourceInfo{Filename: redacted, StreamURL: redacted, VideoMode: "transcode", OutputCodec: "h264", AudioCodec: "none"}}
+	if err := profile.probe(ctx, ffprobe, audio); err != nil {
+		return nil, err
+	}
+	return profile, nil
+}
+
 func (m *localMedia) remove() {
-	_ = os.Remove(m.path)
+	if !m.live {
+		_ = os.Remove(m.path)
+	}
 }
 
 func (m *localMedia) probe(parent context.Context, ffprobe, audio string) error {
 	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, ffprobe, "-v", "error",
-		"-protocol_whitelist", "file", "-format_whitelist", localVideoFormats,
-		"-show_entries", "stream=index,codec_name,codec_type:stream_disposition=attached_pic:format=duration", "-of", "json", m.path).Output()
+	args := []string{"-v", "error", "-show_entries", "stream=index,codec_name,codec_type:stream_disposition=attached_pic:format=duration", "-of", "json"}
+	if m.live {
+		args = append(args, "-protocol_whitelist", "tcp,udp,rtp,rtsp,rtmp,rtmps,srt,tls,http,https", "-rw_timeout", "5000000")
+	} else {
+		args = append(args, "-protocol_whitelist", "file", "-format_whitelist", localVideoFormats)
+	}
+	args = append(args, m.path)
+	output, err := exec.CommandContext(ctx, ffprobe, args...).Output()
 	if err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("识别视频文件失败：%w", ctx.Err())
@@ -150,19 +205,46 @@ func (m *localMedia) cleanError(s string) string {
 }
 
 func (m *localMedia) play(ctx context.Context, send func(mediaUnit) error) error {
-	if err := m.read(ctx, nil, paceMedia(ctx, 1, send)); !errors.Is(err, io.EOF) {
-		return err
+	for {
+		err := m.read(ctx, nil, paceMedia(ctx, 1, send))
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !m.live {
+			if !errors.Is(err, io.EOF) {
+				return err
+			}
+			return errors.New("本地视频循环提前结束")
+		}
+		if err != nil {
+			m.lastError.Store(m.cleanError(err.Error()))
+		}
+		m.reconnects.Add(1)
+		timer := time.NewTimer(time.Second)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		}
 	}
-	return errors.New("本地视频循环提前结束")
 }
 
 func (m *localMedia) read(parent context.Context, span *fileRange, send func(mediaUnit) error) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error",
-		"-protocol_whitelist", "file", "-format_whitelist", localVideoFormats,
+	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error"}
+	if m.live {
+		args = append(args, "-protocol_whitelist", "tcp,udp,rtp,rtsp,rtmp,rtmps,srt,tls,http,https")
+	} else {
+		args = append(args, "-protocol_whitelist", "file", "-format_whitelist", localVideoFormats)
 	}
-	if span == nil {
+	if m.live {
+		args = append(args, "-fflags", "+nobuffer+genpts", "-flags", "low_delay")
+		if scheme := strings.ToLower(m.path); strings.HasPrefix(scheme, "rtsp://") || strings.HasPrefix(scheme, "rtsps://") {
+			args = append(args, "-rtsp_transport", "tcp", "-timeout", "5000000")
+		}
+	} else if span == nil {
 		args = append(args, "-stream_loop", "-1")
 	} else if span.start > 0 {
 		args = append(args, "-ss", secondsArg(span.start))

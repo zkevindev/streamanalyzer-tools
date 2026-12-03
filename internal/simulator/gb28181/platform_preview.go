@@ -1,7 +1,9 @@
 package gb28181
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -18,6 +20,9 @@ import (
 func (m *PlatformManager) Preview(cfg PreviewConfig) error {
 	if cfg.WindowMS == 0 {
 		cfg.WindowMS = 4000
+		if cfg.relay != nil {
+			cfg.WindowMS = 3600000
+		}
 	}
 	if cfg.MediaTransport == "" {
 		cfg.MediaTransport = mediaUDP
@@ -26,8 +31,24 @@ func (m *PlatformManager) Preview(cfg PreviewConfig) error {
 		(cfg.SkipConnect && cfg.MediaTransport != mediaTCPActive) {
 		return fmt.Errorf("%w，选择 UDP、TCP 平台主动或 TCP 平台被动", ErrPlatformConfig)
 	}
-	if !digits20.MatchString(cfg.ChannelID) || cfg.WindowMS < 500 || cfg.WindowMS > 15000 {
+	if !digits20.MatchString(cfg.ChannelID) || cfg.WindowMS < 500 || cfg.WindowMS > 15000 && cfg.relay == nil {
 		return fmt.Errorf("%w，填写 20 位通道编号及 500–15000 毫秒的收流窗口", ErrPlatformConfig)
+	}
+	if cfg.RecordType == "" {
+		cfg.RecordType = "all"
+	}
+	if cfg.RecordType != "all" && cfg.RecordType != "time" && cfg.RecordType != "alarm" && cfg.RecordType != "manual" {
+		return fmt.Errorf("%w，录像类型无效", ErrPlatformConfig)
+	}
+	if cfg.Download {
+		if cfg.Recording == nil {
+			return fmt.Errorf("%w，下载需要指定录像时段", ErrPlatformConfig)
+		}
+		cfg.Recording = &PlaybackRange{Start: cfg.Recording.Start, End: cfg.Recording.End}
+		if cfg.DownloadOffset < 0 || cfg.DownloadOffset >= cfg.Recording.End.Sub(cfg.Recording.Start).Seconds() {
+			return fmt.Errorf("%w，下载偏移超出录像范围", ErrPlatformConfig)
+		}
+		cfg.Recording.Start = cfg.Recording.Start.Add(time.Duration(cfg.DownloadOffset * float64(time.Second)))
 	}
 	if cfg.Recording != nil && (cfg.Recording.Start.Unix() <= 0 || cfg.Recording.Start.Unix() >= cfg.Recording.End.Unix() ||
 		cfg.Recovery != "" || cfg.SkipACK || cfg.SkipConnect) {
@@ -72,6 +93,9 @@ func (m *PlatformManager) Preview(cfg PreviewConfig) error {
 		report.State = "record_info"
 		report.SSRC += 1000000000
 		report.Recording = &PlatformRecording{PlaybackRange: *cfg.Recording}
+		if cfg.Download {
+			report.Download = &DownloadStatus{OffsetSeconds: cfg.DownloadOffset}
+		}
 		playback = &platformPlayback{report: report, sn: 1 + rand.Uint32N(99999998), records: make(map[string]struct{}), queryDone: make(chan struct{}), ended: make(chan struct{})}
 	}
 	p.recovery, p.playback = recovery, playback
@@ -80,17 +104,28 @@ func (m *PlatformManager) Preview(cfg PreviewConfig) error {
 	p.workers.Go(func() {
 		defer func() { p.mu.Lock(); p.busy = false; p.mu.Unlock() }()
 		defer media.close()
+		ctx := p.ctx
+		if cfg.sessionContext != nil {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithCancel(p.ctx)
+			stop := context.AfterFunc(cfg.sessionContext, cancel)
+			defer stop()
+			defer cancel()
+		}
+		if cfg.relay != nil {
+			defer close(cfg.relay)
+		}
 		if recovery != nil {
 			p.runRecovery(cfg, report, media, peer, recovery)
 		} else if playback == nil || p.queryRecording(cfg, peer, playback) {
-			p.runPreview(cfg, report, media, peer, nil)
+			p.runPreview(ctx, cfg, report, media, peer, nil)
 		}
 	})
 	return nil
 }
 
 func newPlatformPreview(cfg PreviewConfig, media previewMedia) *PlatformPreview {
-	return &PlatformPreview{Start: time.Now(), SSRC: 1 + rand.Uint32N(999999999), State: "inviting",
+	return &PlatformPreview{Start: time.Now(), PayloadType: 96, SSRC: 1 + rand.Uint32N(999999999), State: "inviting",
 		CallID: sip.GenerateTagN(24), WindowMS: cfg.WindowMS, RTPAddress: media.address, MediaTransport: cfg.MediaTransport, ChannelID: cfg.ChannelID}
 }
 
@@ -106,15 +141,15 @@ func (p *platform) finish(report *PlatformPreview, state, detail string) {
 	report.State, report.Error = state, detail
 }
 
-func (p *platform) runPreview(cfg PreviewConfig, report *PlatformPreview, media previewMedia, peer netip.AddrPort, onFirstKeyframe func() bool) {
+func (p *platform) runPreview(ctx context.Context, cfg PreviewConfig, report *PlatformPreview, media previewMedia, peer netip.AddrPort, onFirstKeyframe func() bool) {
 	ip := p.local.Addr().String()
 	host := p.cfg.PlatformID[:10]
 	recipient := sip.Uri{Scheme: "sip", User: cfg.ChannelID, Host: peer.Addr().String(), Port: int(peer.Port())}
 	contact := sip.ContactHeader{Address: sip.Uri{Scheme: "sip", User: p.cfg.PlatformID, Host: ip, Port: int(p.local.Port())}}
 	req := sip.NewRequest(sip.INVITE, recipient)
 	transport := strings.ToUpper(p.cfg.SIPTransport)
-	if transport == "TCP" {
-		contact.Address.UriParams.Add("transport", "tcp")
+	if transport != "UDP" {
+		contact.Address.UriParams.Add("transport", strings.ToLower(transport))
 	}
 	req.SetTransport(transport)
 	req.SetDestination(peer.String())
@@ -132,19 +167,31 @@ func (p *platform) runPreview(cfg PreviewConfig, report *PlatformPreview, media 
 		attrs = "a=setup:" + strings.TrimPrefix(string(cfg.MediaTransport), "tcp-") + "\r\na=connection:new\r\n"
 	}
 	mode, start, end := "Play", int64(0), int64(0)
+	payloadType, payloadMap := "96", "a=rtpmap:96 PS/90000\r\n"
+	if cfg.CompatibilityProfile == "legacy" {
+		payloadType, payloadMap = "33", ""
+	}
 	var playback *platformPlayback
 	if cfg.Recording != nil {
-		mode, start, end = "Playback", cfg.Recording.Start.Unix(), cfg.Recording.End.Unix()
+		mode = "Playback"
+		if cfg.Download {
+			mode = "Download"
+		}
+		start, end = cfg.Recording.Start.Unix(), cfg.Recording.End.Unix()
 		playback = p.playback
 		p.finish(report, "inviting", "")
 	}
-	req.SetBody(fmt.Appendf(nil, "v=0\r\no=%s 0 0 IN IP4 %s\r\ns=%s\r\nc=IN IP4 %s\r\nt=%d %d\r\nm=video %d %s 96\r\na=recvonly\r\na=rtpmap:96 PS/90000\r\n%sy=%010d\r\n",
-		p.cfg.PlatformID, ip, mode, ip, start, end, media.port, protocol, attrs, report.SSRC))
+	family := "IP4"
+	if net.ParseIP(ip).To4() == nil {
+		family = "IP6"
+	}
+	req.SetBody(fmt.Appendf(nil, "v=0\r\no=%s 0 0 IN %s %s\r\ns=%s\r\nc=IN %s %s\r\nt=%d %d\r\nm=video %d %s %s\r\na=recvonly\r\n%s%sy=%010d\r\n",
+		p.cfg.PlatformID, family, ip, mode, family, ip, start, end, media.port, protocol, payloadType, payloadMap, attrs, report.SSRC))
 	ua := sipgo.DialogUA{Client: p.client, ContactHDR: contact, RewriteContact: true}
 	p.mark(report, "invite", "")
-	ctx, cancel := context.WithTimeoutCause(context.Background(), 5*time.Second, sipgo.WaitAnswerForceCancelErr)
-	wait, force := context.WithCancelCause(ctx)
-	stopWait := context.AfterFunc(p.ctx, func() { force(sipgo.WaitAnswerForceCancelErr) })
+	inviteCtx, cancel := context.WithTimeoutCause(context.Background(), 5*time.Second, sipgo.WaitAnswerForceCancelErr)
+	wait, force := context.WithCancelCause(inviteCtx)
+	stopWait := context.AfterFunc(ctx, func() { force(sipgo.WaitAnswerForceCancelErr) })
 	dialog, err := ua.WriteInvite(wait, req)
 	if err == nil {
 		defer dialog.Close()
@@ -177,9 +224,9 @@ func (p *platform) runPreview(cfg PreviewConfig, report *PlatformPreview, media 
 		p.mark(report, "ack_withheld", "")
 		select {
 		case <-timer.C:
-		case <-p.ctx.Done():
+		case <-ctx.Done():
 		}
-		if p.ctx.Err() == nil {
+		if ctx.Err() == nil {
 			p.finish(report, "no_ack", "观测期间未发送 ACK")
 		} else {
 			p.finish(report, "stopped", "")
@@ -192,7 +239,7 @@ func (p *platform) runPreview(cfg PreviewConfig, report *PlatformPreview, media 
 		return
 	}
 
-	if err := dialog.Ack(p.ctx); err != nil {
+	if err := dialog.Ack(ctx); err != nil {
 		p.finish(report, "no_ack", "ACK 发送失败")
 		return
 	}
@@ -216,7 +263,12 @@ func (p *platform) runPreview(cfg PreviewConfig, report *PlatformPreview, media 
 		}
 	}()
 
-	answer, answerErr := parseOffer(dialog.InviteResponse.Body())
+	answer, answerErr := parseOfferWithProfile(dialog.InviteResponse.Body(), cfg.CompatibilityProfile)
+	if answerErr == nil {
+		p.mu.Lock()
+		report.PayloadType = answer.payload
+		p.mu.Unlock()
+	}
 	mediaIP := peer.Addr()
 	if answerErr == nil {
 		mediaIP = answer.target.Addr()
@@ -224,11 +276,12 @@ func (p *platform) runPreview(cfg PreviewConfig, report *PlatformPreview, media 
 	deadline := time.Now().Add(time.Duration(cfg.WindowMS) * time.Millisecond)
 	var read func([]byte) (int, string, error)
 	var readDeadline func(time.Time) error
+	var streamConn net.Conn
 	if cfg.MediaTransport == mediaUDP {
 		conn := media.udp
 		conn.SetReadDeadline(deadline)
 		readDeadline = conn.SetReadDeadline
-		stop := context.AfterFunc(p.ctx, func() { _ = conn.Close() })
+		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 		defer stop()
 		read = func(buf []byte) (int, string, error) {
 			for {
@@ -246,25 +299,26 @@ func (p *platform) runPreview(cfg PreviewConfig, report *PlatformPreview, media 
 		if cfg.MediaTransport == mediaTCPActive {
 			want = "passive"
 		}
-		if answerErr != nil || answer.setup != want || answer.payload != 96 {
+		if answerErr != nil || answer.setup != want || answer.payload != report.PayloadType {
 			p.finish(report, "media_negotiation", "TCP 媒体应答须使用互补 setup 角色及 PS/90000")
 			return
 		}
 		p.finish(report, "connecting", "")
 		p.mark(report, "media_connect", string(cfg.MediaTransport))
-		ctx, cancel := context.WithDeadline(p.ctx, deadline)
-		conn, err := p.connectPreview(ctx, media, cfg, answer, peer.Addr())
+		connectCtx, cancel := context.WithDeadline(ctx, deadline)
+		conn, err := p.connectPreview(connectCtx, media, cfg, answer, peer.Addr())
 		cancel()
 		if err != nil {
-			if p.ctx.Err() != nil {
+			if ctx.Err() != nil {
 				p.finish(report, "stopped", "")
 			} else {
 				p.finish(report, "no_media_connection", err.Error())
 			}
 			return
 		}
+		streamConn = conn
 		defer conn.Close()
-		stop := context.AfterFunc(p.ctx, func() { _ = conn.Close() })
+		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 		defer stop()
 		conn.SetReadDeadline(deadline)
 		readDeadline = conn.SetReadDeadline
@@ -292,11 +346,21 @@ func (p *platform) runPreview(cfg PreviewConfig, report *PlatformPreview, media 
 	var mediaDeadline time.Time
 	var seq uint16
 	var stamp uint32
+	var feedback *platformRTCP
+	var downloadHash = sha256.New()
+	defer func() {
+		if feedback != nil {
+			feedback.close()
+		}
+	}()
 	for {
 		n, addr, err := read(buf)
 		if err != nil {
 			var network net.Error
-			if !mediaDeadline.IsZero() && mediaDeadline.Before(deadline) && p.ctx.Err() == nil &&
+			if ctx.Err() == nil && (!errors.As(err, &network) || !network.Timeout()) {
+				p.mark(report, "media_read_error", err.Error())
+			}
+			if !mediaDeadline.IsZero() && mediaDeadline.Before(deadline) && ctx.Err() == nil &&
 				errors.As(err, &network) && network.Timeout() {
 				p.mark(report, "media_timeout", "")
 				p.finish(report, "media_timeout", "")
@@ -305,11 +369,36 @@ func (p *platform) runPreview(cfg PreviewConfig, report *PlatformPreview, media 
 			break
 		}
 		var packet rtp.Packet
-		if packet.Unmarshal(buf[:n]) != nil || packet.Version != 2 || packet.PayloadType != 96 || packet.SSRC != report.SSRC || len(packet.Payload) == 0 {
+		if packet.Unmarshal(buf[:n]) != nil || packet.Version != 2 || packet.PayloadType != report.PayloadType || packet.SSRC != report.SSRC || len(packet.Payload) == 0 {
 			continue
+		}
+		if cfg.relay != nil {
+			raw := bytes.Clone(buf[:n])
+			select {
+			case cfg.relay <- raw:
+			case <-ctx.Done():
+				return
+			}
 		}
 		if result.Packets == 0 {
 			p.mark(report, "first_rtp", addr)
+		}
+		if feedback == nil {
+			feedback, err = newPlatformRTCP(ctx, p, cfg, report, media, streamConn, addr)
+			if err != nil {
+				p.mark(report, "rtcp_unavailable", err.Error())
+			}
+		}
+		if feedback != nil {
+			if err := feedback.observe(packet, time.Now()); err != nil {
+				p.mark(report, "rtcp_error", err.Error())
+				feedback.close()
+				feedback = nil
+			} else if cfg.RequestPLI && result.Packets == 0 {
+				if err := feedback.requestKeyframe(); err != nil {
+					p.mark(report, "rtcp_error", err.Error())
+				}
+			}
 		}
 		if len(assembly) > 0 && (packet.SequenceNumber != seq+1 || packet.Timestamp != stamp || len(assembly)+len(packet.Payload) > 4<<20) {
 			assembly = assembly[:0]
@@ -317,6 +406,12 @@ func (p *platform) runPreview(cfg PreviewConfig, report *PlatformPreview, media 
 		}
 		seq, stamp = packet.SequenceNumber, packet.Timestamp
 		result.Packets++
+		if cfg.Download {
+			_, _ = downloadHash.Write(packet.Payload)
+			p.mu.Lock()
+			report.Download.Bytes += uint64(len(packet.Payload))
+			p.mu.Unlock()
+		}
 		assembly = append(assembly, packet.Payload...)
 		firstKeyframe := false
 		if packet.Marker {
@@ -352,17 +447,25 @@ func (p *platform) runPreview(cfg PreviewConfig, report *PlatformPreview, media 
 		case <-playback.ended:
 			recordingEnded = true
 		case <-timer.C:
-		case <-p.ctx.Done():
+		case <-ctx.Done():
 		}
 		timer.Stop()
 	}
+	if cfg.Download {
+		p.mu.Lock()
+		report.Download.SHA256 = fmt.Sprintf("%x", downloadHash.Sum(nil))
+		report.Download.Complete = recordingEnded
+		p.mu.Unlock()
+	}
 	switch {
-	case p.ctx.Err() != nil:
+	case ctx.Err() != nil:
 		p.finish(report, "stopped", "")
 	case result.Packets == 0:
 		p.finish(report, "no_rtp", "ACK 已发送，观测窗口内未收到匹配的 RTP")
 	case result.Keyframes == 0:
 		p.finish(report, "no_keyframe", "已收到 RTP，观测窗口内未解析出 H.264/H.265 关键帧")
+	case recordingEnded && cfg.Download:
+		p.finish(report, "download_complete", "")
 	case recordingEnded:
 		p.finish(report, "recording_ended", "")
 	default:

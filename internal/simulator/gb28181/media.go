@@ -10,6 +10,8 @@ import (
 	"math/rand/v2"
 	"net"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"streamanalyzer/internal/simulator/testpattern"
@@ -18,24 +20,26 @@ import (
 )
 
 type mediaSession struct {
-	channelID string
-	status    *MediaStatus
-	offer     mediaOffer
-	evidence  *sessionEvidence
-	flow      *sipFlow
-	playback  *playbackSession
-	localIP   net.IP
-	conn      net.Conn
-	listener  *net.TCPListener
-	callID    string
-	localTag  string
-	remoteTag string
-	cseq      uint32
-	answer    *sip.Response
-	acked     chan struct{}
-	started   bool
-	ctx       context.Context
-	cancel    context.CancelFunc
+	rtcp       *rtcpSession
+	keyRequest atomic.Bool
+	channelID  string
+	status     *MediaStatus
+	offer      mediaOffer
+	evidence   *sessionEvidence
+	flow       *sipFlow
+	playback   *playbackSession
+	localIP    net.IP
+	conn       net.Conn
+	listener   *net.TCPListener
+	callID     string
+	localTag   string
+	remoteTag  string
+	cseq       uint32
+	answer     *sip.Response
+	acked      chan struct{}
+	started    bool
+	ctx        context.Context
+	cancel     context.CancelFunc
 }
 
 func (d *device) onInvite(flow *sipFlow, req *sip.Request, tx sip.ServerTransaction) {
@@ -49,7 +53,7 @@ func (d *device) onInvite(flow *sipFlow, req *sip.Request, tx sip.ServerTransact
 		return
 	}
 	status := d.channelStatus[channelID]
-	offer, err := parseOffer(req.Body())
+	offer, err := parseOfferWithProfile(req.Body(), d.cfg.CompatibilityProfile)
 	if err != nil {
 		reason := "点播协商失败：" + err.Error()
 		d.mu.Lock()
@@ -100,9 +104,9 @@ func (d *device) onInvite(flow *sipFlow, req *sip.Request, tx sip.ServerTransact
 	if offer.transport != mediaTCPPassive {
 		status.MediaTarget = offer.target.String()
 	}
-	if offer.mode == "Playback" {
+	if offer.mode != "Play" {
 		span, err := d.file.playbackRange(&session.offer)
-		session.evidence.Mode = "playback"
+		session.evidence.Mode = strings.ToLower(offer.mode)
 		if err != nil {
 			reason := "录像回放协商失败：" + err.Error()
 			session.evidence.mark("failed", reason, time.Now(), true)
@@ -112,7 +116,7 @@ func (d *device) onInvite(flow *sipFlow, req *sip.Request, tx sip.ServerTransact
 			d.respond(req, tx, 488, "Not Acceptable Here")
 			return
 		}
-		session.playback = &playbackSession{window: span, commands: make(chan playbackCommand, 8)}
+		session.playback = &playbackSession{window: span, commands: make(chan playbackCommand, 8), download: offer.mode == "Download"}
 	}
 	port, err := session.prepare(session.localIP)
 	if err != nil {
@@ -300,6 +304,29 @@ func (d *device) stream(session *mediaSession) {
 		return
 	}
 	session.conn = conn
+	keyRequests := make(chan struct{}, 1)
+	session.rtcp, err = openRTCP(ctx, conn, session.offer.ssrc, session.offer.transport != mediaUDP, keyRequests)
+	if err != nil {
+		session.evidence.mark("rtcp_unavailable", err.Error(), time.Now(), true)
+	} else {
+		d.workers.Go(func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-keyRequests:
+					session.keyRequest.Store(true)
+					d.mu.Lock()
+					if d.media[session.channelID] == session {
+						session.evidence.mark("rtcp_pli", "平台请求关键帧", time.Now(), false)
+						status := session.rtcp.snapshot()
+						session.status.RTCP, session.evidence.RTCP = &status, &status
+					}
+					d.mu.Unlock()
+				}
+			}
+		})
+	}
 	session.evidence.mark("media_connected", conn.LocalAddr().String()+" → "+conn.RemoteAddr().String(), time.Now(), true)
 	phase := "streaming"
 	if d.file != nil {
@@ -318,7 +345,16 @@ func (d *device) stream(session *mediaSession) {
 		source = "本地视频 " + d.file.info.Filename
 		videoCodec, audioCodec = d.file.info.OutputCodec, d.file.info.AudioCodec
 	}
+	if d.cascade != nil {
+		source = "下级平台通道"
+	}
 	d.log("system", fmt.Sprintf("通道 %s 点播%s（%s）→ %s", session.channelID, source, session.offer.transport, conn.RemoteAddr()), "")
+	if d.cascade != nil {
+		if err := d.streamCascade(session, conn); err != nil {
+			d.failMedia(session, phase, err.Error())
+		}
+		return
+	}
 	muxer := newProgramMuxer(videoCodec, audioCodec)
 	seq := uint16(rand.Uint32())
 	rtpBase := rand.Uint32()
@@ -398,6 +434,10 @@ func (d *device) stream(session *mediaSession) {
 		ps := muxer.pack(unit)
 		dropped := faults.packets.dropped
 		packets, err := sendRTP(conn, session.offer, ps, rtpBase+uint32(unit.dts), &seq, capture, rules)
+		if session.rtcp != nil {
+			session.rtcp.rtpTime.Store(rtpBase + uint32(unit.dts))
+			session.rtcp.sent(packets, len(ps))
+		}
 		if faults.packets.dropped != stats.DroppedRTP {
 			stats.DroppedRTP = faults.packets.dropped
 			mark("fault_loss", "")
@@ -408,6 +448,10 @@ func (d *device) stream(session *mediaSession) {
 		}
 		d.mu.Lock()
 		if d.media[session.channelID] == session {
+			if session.rtcp != nil {
+				status := session.rtcp.snapshot()
+				session.status.RTCP, session.evidence.RTCP = &status, &status
+			}
 			session.status.RTPPackets += packets
 			if faults.config != nil {
 				snapshot := stats
@@ -461,14 +505,14 @@ func (d *device) stream(session *mediaSession) {
 	} else if d.file != nil {
 		err = d.file.play(ctx, send)
 	} else {
-		err = playTestPattern(ctx, d.cfg.Voice, send)
+		err = playTestPattern(ctx, d.cfg.Voice, send, &session.keyRequest)
 	}
 	if err != nil {
 		d.failMedia(session, phase, err.Error())
 	}
 }
 
-func playTestPattern(ctx context.Context, withTone bool, send func(mediaUnit) error) error {
+func playTestPattern(ctx context.Context, withTone bool, send func(mediaUnit) error, keyRequest *atomic.Bool) error {
 	send = paceMedia(ctx, 1, send)
 	var tone []byte
 	if withTone {
@@ -484,6 +528,9 @@ func playTestPattern(ctx context.Context, withTone bool, send func(mediaUnit) er
 			}
 			audioPTS += mediaClock / 50
 			continue
+		}
+		if keyRequest != nil && keyRequest.Swap(false) {
+			index = 0
 		}
 		data := testpattern.AccessUnit(index)
 		if err := send(mediaUnit{stream: videoStreamID, data: data, pts: videoPTS, dts: videoPTS, key: index == 0}); err != nil {

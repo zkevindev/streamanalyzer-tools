@@ -33,6 +33,10 @@ type mediaOffer struct {
 }
 
 func parseOffer(body []byte) (mediaOffer, error) {
+	return parseOfferWithProfile(body, "generic")
+}
+
+func parseOfferWithProfile(body []byte, profile string) (mediaOffer, error) {
 	offer := mediaOffer{mode: "Play"}
 	var sessionIP, videoIP string
 	var sessionSetup, videoSetup string
@@ -53,8 +57,10 @@ func parseOffer(body []byte) (mediaOffer, error) {
 				offer.mode = "Play"
 			case strings.EqualFold(value, "Playback"):
 				offer.mode = "Playback"
+			case strings.EqualFold(value, "Download"):
+				offer.mode = "Download"
 			default:
-				return offer, errors.New("只接受 s=Play 或 s=Playback")
+				return offer, errors.New("只接受 s=Play、s=Playback 或 s=Download")
 			}
 		case "t":
 			if fields := strings.Fields(value); len(fields) == 2 {
@@ -92,11 +98,14 @@ func parseOffer(body []byte) (mediaOffer, error) {
 		}
 	}
 
-	if offer.mode == "Playback" && (offer.start <= 0 || offer.end <= offer.start) {
+	if (offer.mode == "Playback" || offer.mode == "Download") && (offer.start <= 0 || offer.end <= offer.start) {
 		return offer, errors.New("录像回放需要有效的 SDP t= 起止时间")
 	}
 	if payloads == nil {
 		return offer, errors.New("SDP 缺少视频媒体描述")
+	}
+	if profile == "legacy" && protocol == "RTP/AVP/TCP" {
+		protocol = "TCP/RTP/AVP"
 	}
 	switch protocol {
 	case "RTP/AVP":
@@ -122,12 +131,12 @@ func parseOffer(body []byte) (mediaOffer, error) {
 		videoIP = sessionIP
 	}
 	fields := strings.Fields(videoIP)
-	if len(fields) != 3 || fields[0] != "IN" || fields[1] != "IP4" || port < 1 || port > 65535 {
-		return offer, errors.New("SDP 缺少有效的 IPv4 视频地址或端口")
+	if len(fields) != 3 || fields[0] != "IN" || (fields[1] != "IP4" && fields[1] != "IP6") || port < 1 || port > 65535 {
+		return offer, errors.New("SDP 缺少有效的 IPv4/IPv6 视频地址或端口")
 	}
 	ip, err := netip.ParseAddr(fields[2])
-	if err != nil || !ip.Is4() || !unicastIP(ip.AsSlice()) {
-		return offer, errors.New("SDP 视频地址需为单播 IPv4 地址")
+	if err != nil || !unicastIP(ip.AsSlice()) {
+		return offer, errors.New("SDP 视频地址需为单播 IPv4 或 IPv6 地址")
 	}
 	offer.target = netip.AddrPortFrom(ip, uint16(port))
 	if offer.y == "" {
@@ -140,7 +149,7 @@ func parseOffer(body []byte) (mediaOffer, error) {
 	offer.ssrc = uint32(ssrc)
 	for _, value := range payloads {
 		pt, err := strconv.ParseUint(value, 10, 7)
-		if err == nil && (maps[value] == "ps/90000" || value == "96" && maps[value] == "") {
+		if err == nil && (maps[value] == "ps/90000" || value == "96" && maps[value] == "" || profile == "legacy" && value == "33" && maps[value] == "") {
 			offer.payload = byte(pt)
 			return offer, nil
 		}
@@ -151,14 +160,22 @@ func parseOffer(body []byte) (mediaOffer, error) {
 func (s *mediaSession) prepare(localIP net.IP) (int, error) {
 	switch s.offer.transport {
 	case mediaUDP:
-		conn, err := net.DialUDP("udp4", &net.UDPAddr{IP: localIP}, net.UDPAddrFromAddrPort(s.offer.target))
+		network := "udp4"
+		if s.offer.target.Addr().Is6() {
+			network = "udp6"
+		}
+		conn, err := net.DialUDP(network, &net.UDPAddr{IP: localIP}, net.UDPAddrFromAddrPort(s.offer.target))
 		if err != nil {
 			return 0, err
 		}
 		s.conn = conn
 		return conn.LocalAddr().(*net.UDPAddr).Port, nil
 	case mediaTCPPassive:
-		listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: localIP})
+		network := "tcp4"
+		if localIP.To4() == nil {
+			network = "tcp6"
+		}
+		listener, err := net.ListenTCP(network, &net.TCPAddr{IP: localIP})
 		if err != nil {
 			return 0, err
 		}
@@ -184,8 +201,12 @@ func (s *mediaSession) sdpAnswer(channel, ip string, port int) []byte {
 	if s.offer.mode == "Playback" {
 		start, end = s.offer.start, s.offer.end
 	}
-	return []byte(fmt.Sprintf("v=0\r\no=%s 0 0 IN IP4 %s\r\ns=%s\r\nc=IN IP4 %s\r\nt=%d %d\r\nm=video %d %s %d\r\na=sendonly\r\na=rtpmap:%d PS/90000\r\n%sy=%s\r\n",
-		channel, ip, s.offer.mode, ip, start, end, port, protocol, s.offer.payload, s.offer.payload, attributes, s.offer.y))
+	family := "IP4"
+	if net.ParseIP(ip).To4() == nil {
+		family = "IP6"
+	}
+	return []byte(fmt.Sprintf("v=0\r\no=%s 0 0 IN %s %s\r\ns=%s\r\nc=IN %s %s\r\nt=%d %d\r\nm=video %d %s %d\r\na=sendonly\r\na=rtpmap:%d PS/90000\r\n%sy=%s\r\n",
+		channel, family, ip, s.offer.mode, family, ip, start, end, port, protocol, s.offer.payload, s.offer.payload, attributes, s.offer.y))
 }
 
 func (s *mediaSession) connect(localIP, platformIP net.IP) (net.Conn, error) {
@@ -194,7 +215,11 @@ func (s *mediaSession) connect(localIP, platformIP net.IP) (net.Conn, error) {
 		return s.conn, nil
 	case mediaTCPActive:
 		dialer := net.Dialer{Timeout: mediaConnectTimeout, LocalAddr: &net.TCPAddr{IP: localIP}}
-		conn, err := dialer.DialContext(s.ctx, "tcp4", s.offer.target.String())
+		network := "tcp4"
+		if s.offer.target.Addr().Is6() {
+			network = "tcp6"
+		}
+		conn, err := dialer.DialContext(s.ctx, network, s.offer.target.String())
 		if err != nil {
 			return nil, fmt.Errorf("连接平台媒体端口 %s 失败：%w", s.offer.target, err)
 		}

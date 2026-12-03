@@ -30,6 +30,9 @@ data/
 .DS_Store
 Thumbs.db
 
+# Frontend dependencies
+frontend/node_modules/
+
 # Prevent nested git metadata under vendored third-party code
 third-party/**/.git
 third-party/**/.git/**
