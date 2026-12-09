@@ -42,3 +42,30 @@ func ParseAACAudioSpecificConfig(payload []byte) (*AudioMeta, error) {
 		Channels:   channels,
 	}, nil
 }
+
+// BuildADTSHeader frames an AAC access unit using its AudioSpecificConfig.
+func BuildADTSHeader(asc []byte, aacRawLen int) ([]byte, error) {
+	if len(asc) < 2 {
+		return nil, fmt.Errorf("asc too short")
+	}
+	audioObjectType := (asc[0] & 0xF8) >> 3
+	freqIdx := ((asc[0] & 0x07) << 1) | ((asc[1] & 0x80) >> 7)
+	channelCfg := (asc[1] & 0x78) >> 3
+	if audioObjectType == 0 || freqIdx > 12 {
+		return nil, fmt.Errorf("unsupported asc")
+	}
+	profile := audioObjectType - 1
+	fullLen := aacRawLen + 7
+	if fullLen > 0x1FFF {
+		return nil, fmt.Errorf("aac frame too large")
+	}
+	h := make([]byte, 7)
+	h[0] = 0xFF
+	h[1] = 0xF1
+	h[2] = (profile << 6) | (freqIdx << 2) | ((channelCfg >> 2) & 0x01)
+	h[3] = ((channelCfg & 0x03) << 6) | byte((fullLen>>11)&0x03)
+	h[4] = byte((fullLen >> 3) & 0xFF)
+	h[5] = byte((fullLen&0x07)<<5) | 0x1F
+	h[6] = 0xFC
+	return h, nil
+}

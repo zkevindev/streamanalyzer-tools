@@ -175,10 +175,21 @@ func FrameKindFromNALUs(payload []byte, lengthSize int, isHEVC bool) string {
 
 // LengthPrefixedNALToAnnexB converts an AVCC or HVCC access unit into Annex B.
 func LengthPrefixedNALToAnnexB(payload []byte, naluLenSize int) ([]byte, error) {
+	out, _, err := lengthPrefixedToAnnexB(payload, naluLenSize, false)
+	return out, err
+}
+
+// AVCToAnnexB also reports whether the H.264 access unit contains an IDR.
+func AVCToAnnexB(payload []byte, naluLenSize int) ([]byte, bool, error) {
+	return lengthPrefixedToAnnexB(payload, naluLenSize, true)
+}
+
+func lengthPrefixedToAnnexB(payload []byte, naluLenSize int, inspectAVC bool) ([]byte, bool, error) {
 	if naluLenSize < 1 || naluLenSize > 4 {
 		naluLenSize = 4
 	}
 	var out bytes.Buffer
+	var idr bool
 	off := 0
 	for off+naluLenSize <= len(payload) {
 		n := 0
@@ -187,16 +198,19 @@ func LengthPrefixedNALToAnnexB(payload []byte, naluLenSize int) ([]byte, error) 
 		}
 		off += naluLenSize
 		if n <= 0 || off+n > len(payload) {
-			return nil, fmt.Errorf("invalid nalu size")
+			return nil, false, fmt.Errorf("invalid nalu size")
 		}
 		out.Write([]byte{0x00, 0x00, 0x00, 0x01})
+		if inspectAVC && payload[off]&0x1f == 5 {
+			idr = true
+		}
 		out.Write(payload[off : off+n])
 		off += n
 	}
 	if off != len(payload) {
-		return nil, fmt.Errorf("trailing bytes in length-prefixed payload")
+		return nil, false, fmt.Errorf("trailing bytes in length-prefixed payload")
 	}
-	return out.Bytes(), nil
+	return out.Bytes(), idr, nil
 }
 
 // VideoMetaFromNAL parses an Annex B NAL unit when it is an H.264 or H.265 SPS.
@@ -265,4 +279,15 @@ func annexBStarts(b []byte) []int {
 		out = append(out, idx[i])
 	}
 	return out
+}
+
+// CloneNALs copies parameter sets so future packets cannot mutate them.
+func CloneNALs(src [][]byte) [][]byte {
+	dst := make([][]byte, 0, len(src))
+	for _, n := range src {
+		cp := make([]byte, len(n))
+		copy(cp, n)
+		dst = append(dst, cp)
+	}
+	return dst
 }
