@@ -9,10 +9,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write
-
-env:
-  WAILS_VERSION: v3.1.0
+  contents: read
 
 jobs:
   version:
@@ -23,111 +20,105 @@ jobs:
       - id: version
         shell: bash
         run: |
-          version=dev
+          version=0.0.0-dev
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
               echo "::error::Desktop releases use a stable vMAJOR.MINOR.PATCH tag"
               exit 1
             fi
-            version="$GITHUB_REF_NAME"
+            version="${GITHUB_REF_NAME#v}"
           fi
           echo "number=$version" >> "$GITHUB_OUTPUT"
 
-  windows:
+  build:
     needs: version
-    env:
-      STREAMANALYZER_BUILD_VERSION: ${{ needs.version.outputs.number }}
-    name: Windows (amd64)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Install Wails
-        shell: pwsh
-        run: go install github.com/wailsapp/wails/v3/cmd/wails3@${env:WAILS_VERSION}
-      - name: Verify desktop updates
-        run: go test ./internal/desktop -run 'TestDesktopUpdate'
-      - name: Build executable
-        shell: pwsh
-        run: wails3 build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: streamanalyzer-windows-amd64
-          path: build/bin/streamanalyzer.exe
-          if-no-files-found: error
-
-  macos:
-    needs: version
-    env:
-      STREAMANALYZER_BUILD_VERSION: ${{ needs.version.outputs.number }}
-    name: macOS (${{ matrix.arch }})
+    name: ${{ matrix.platform }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - arch: arm64
+          - platform: windows
+            arch: amd64
+            runner: windows-latest
+            cgo: '0'
+          - platform: darwin
+            arch: arm64
             runner: macos-15
-          - arch: amd64
+            cgo: '1'
+          - platform: darwin
+            arch: amd64
             runner: macos-15-intel
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Install Wails
-        run: go install github.com/wailsapp/wails/v3/cmd/wails3@"${WAILS_VERSION}"
-      - name: Verify desktop updates
-        run: go test ./internal/desktop -run 'TestDesktopUpdate'
-      - name: Build desktop packages
-        run: wails3 task package:darwin
-      - uses: actions/upload-artifact@v4
-        with:
-          name: streamanalyzer-macos-${{ matrix.arch }}
-          path: |
-            build/bin/StreamAnalyzer-${{ matrix.arch }}.dmg
-            build/bin/StreamAnalyzer-macos-${{ matrix.arch }}.zip
-          if-no-files-found: error
-
-  linux:
-    needs: version
+            cgo: '1'
+          - platform: linux
+            arch: amd64
+            runner: ubuntu-24.04
+            cgo: '0'
     env:
       STREAMANALYZER_BUILD_VERSION: ${{ needs.version.outputs.number }}
-    name: Linux (amd64)
-    runs-on: ubuntu-24.04
+      CGO_ENABLED: ${{ matrix.cgo }}
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache: true
-      - name: Install native dependencies
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build workbench
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libpcap-dev
-      - name: Install Wails
-        run: go install -tags gtk3 github.com/wailsapp/wails/v3/cmd/wails3@"${WAILS_VERSION}"
-      - name: Verify desktop updates
-        run: go test -tags gtk3 ./internal/desktop -run 'TestDesktopUpdate'
-      - name: Build executable
-        run: wails3 build
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+      - name: Verify desktop and PCAP readers
+        run: go test ./internal/desktop ./internal/pcaprtmp ./internal/offline
+      - name: Build desktop packages
+        shell: bash
+        env:
+          STREAMANALYZER_UPDATE_PUBLIC_KEY: ${{ startsWith(github.ref, 'refs/tags/v') && vars.STREAMANALYZER_UPDATE_PUBLIC_KEY || '' }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MYGO_UPDATER_PRIVATE_KEY || '' }}
+        run: |
+          output="build/bin/${{ matrix.platform }}-${{ matrix.arch }}"
+          if [[ -n "$STREAMANALYZER_UPDATE_PUBLIC_KEY" && -z "$MYGO_UPDATER_PRIVATE_KEY" ]] ||
+             [[ -z "$STREAMANALYZER_UPDATE_PUBLIC_KEY" && -n "$MYGO_UPDATER_PRIVATE_KEY" ]]; then
+            echo "::error::Configure both MyGo update keys, or neither for manual updates"
+            exit 1
+          fi
+          go tool mygo build -skip-build-command -platform "${{ matrix.platform }}/${{ matrix.arch }}"
+          if [[ -n "$STREAMANALYZER_UPDATE_PUBLIC_KEY" ]]; then
+            test -f "$output/update-${{ matrix.platform }}-${{ matrix.arch }}.json"
+          fi
+      - name: Collect release files
+        shell: bash
+        run: |
+          output="build/bin/${{ matrix.platform }}-${{ matrix.arch }}"
+          mkdir release-files
+          case "${{ matrix.platform }}" in
+            darwin)
+              (cd "$output" && zip -qry "$OLDPWD/release-files/StreamAnalyzer-macos-${{ matrix.arch }}.zip" streamanalyzer.app)
+              cp "$output/"*.dmg release-files/ ;;
+            windows) cp "$output/"*.exe release-files/ ;;
+            linux) cp "$output/streamanalyzer" "$output/"*.deb release-files/ ;;
+          esac
+          shopt -s nullglob
+          for file in "$output/"*.tar.gz "$output/"/update-*.json; do
+            cp "$file" release-files/
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: streamanalyzer-linux-amd64
-          path: build/bin/streamanalyzer
+          name: streamanalyzer-${{ matrix.platform }}-${{ matrix.arch }}
+          path: release-files/
           if-no-files-found: error
 
   release:
     name: Attach files to GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs:
-      - windows
-      - macos
-      - linux
+    needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -139,8 +130,7 @@ jobs:
         run: |
           gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 || \
             gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --verify-tag --draft --generate-notes
-          gh release upload "${GITHUB_REF_NAME}" release-assets/* \
-            --repo "${GITHUB_REPOSITORY}" --clobber
-          if [ "$(gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --json isDraft --jq '.isDraft')" = true ]; then
-            gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft=false
+          gh release upload "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" release-assets/* --clobber
+          if [[ "$(gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --json isDraft --jq '.isDraft')" == true ]]; then
+            gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft=false --latest=true
           fi

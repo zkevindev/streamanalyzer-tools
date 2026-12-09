@@ -13,9 +13,9 @@ build/bin/
 # Output of the go coverage tool
 *.out
 
-# Wails-generated resources
-frontend/wailsjs/
-cmd/desktop/resource_windows_*.syso
+# MyGo development output and temporary Windows resources
+.mygo/
+cmd/desktop/*.syso
 
 # Data directory
 data/

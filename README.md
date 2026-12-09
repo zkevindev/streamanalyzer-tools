@@ -18,7 +18,7 @@
 
 ### 环境要求
 
-- **Go 1.26+**（macOS / Linux 构建需要 CGO 与 `libpcap` 开发环境）
+- **Go 1.27.3+**（离线 PCAP 解析不再依赖 `libpcap`；macOS 桌面用 CGO 访问钥匙串）
 - **前端开发**：Node.js 与 npm。全站表现层使用 BoardUI（React + Tailwind CSS v4），覆盖导航、表单、表格、统计卡、进度与主要时序图表；源码位于 `frontend/src`。修改后运行 `npm --prefix frontend ci` 和 `npm --prefix frontend run build`，产物内嵌到 Go 静态资源，不依赖外部 CDN。
 - **可选依赖**：本地安装 `ffmpeg` / `ffprobe`（放在程序同级目录、加入 `PATH`、通过 Homebrew / MacPorts 安装，或在排障工作台「FFmpeg 工具设置」中指定路径），用于卡顿片段与截图提取、源内容黑帧/冻结/静音检测、G.711 转码预览、离线无损切片及模拟器本地视频推流
 
@@ -59,34 +59,31 @@ go build -o bin/server ./cmd/server
 
 原始流上限同时受可移植证据包格式约束，不支持设为 `0` 或超过 128 MiB。报告会记录本次上限、实际保存字节和结束原因。
 
-## 桌面端（Wails v3）
+## 桌面端（MyGo）
 
-桌面版基于 Wails v3.1.0，与 Web 端共用同一套前端界面，数据默认保存在系统应用数据目录下的 `Stream Analyzer` 文件夹（也可通过 `-data-dir /path/to/data` 指定）。
+桌面窗口和原生文件对话框使用 [MyGo](https://github.com/egoist/mygo)。桌面和 Web 端共用 Go 分析服务与 React/BoardUI 界面。桌面服务只监听本机回环地址；仍使用系统应用数据目录下的 `Stream Analyzer` 文件夹，也可传入 `-data-dir /path/to/data`。
 
 ### 开发运行
 
+需要 Go 1.27.3 和 Node.js 24。Linux 需要 GTK 3 和 WebKitGTK 4.1；Windows 需要 WebView2。macOS 请安装 Xcode Command Line Tools，并使用 CGO，以保留系统钥匙串支持。
+
 ```bash
-# macOS / Windows
+npm --prefix frontend ci
+npm --prefix frontend run build
 go run ./cmd/desktop
-
-# Linux (GTK3 + WebKitGTK 4.1)
-go run -tags gtk3 ./cmd/desktop
+# macOS 显式启用钥匙串支持：CGO_ENABLED=1 go run ./cmd/desktop
 ```
 
-### 打包构建
-
-安装 Wails v3.1.0 CLI 后执行：
+### 打包与发布
 
 ```bash
-# 当前平台构建
-wails3 build
-
-# macOS 生成 .app 与 DMG
-wails3 task package:darwin
+go tool mygo build
+# macOS: CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=12.0 go tool mygo build
 ```
 
-- 仓库内置 `.github/workflows/desktop-build.yml`，在各平台原生 runner 上自动构建 macOS (arm64 / amd64)、Windows (amd64) 与 Linux (amd64) 产物；推送 `v*` 标签时自动发布至 GitHub Release。
-- 正式版桌面端支持在线检查更新、SHA-256 校验与一键安装重启（macOS 使用整包 ZIP，Windows / Linux 替换可执行文件）。
+产物位于 `build/bin/<平台>-<架构>/`。GitHub Actions 原生构建 macOS（arm64 / amd64）、Windows（amd64）和 Linux（amd64）；正式版维持旧客户端识别的升级包名称，并发布新平台安装包。
+
+若要开启 MyGo 客户端的应用内更新，运行 `go tool mygo keygen`，在 GitHub 仓库设置中将公钥内容存入 Actions 变量 `STREAMANALYZER_UPDATE_PUBLIC_KEY`，将私钥内容存入 Actions secret `MYGO_UPDATER_PRIVATE_KEY`。私钥不要提交到仓库。正式发布时，工作流会生成、检查并上传签名更新清单；没配置签名时，客户端需从 GitHub Releases 手动下载安装。Linux 通过 DEB 安装的版本应由包管理器更新。参阅 [MyGo 签名更新文档](https://mygo.run/docs/updates)。
 
 ## 大模型配置（可选）
 
@@ -126,7 +123,7 @@ wails3 task package:darwin
 ```text
 .
 ├── cmd/
-│   ├── desktop/          # Wails v3 桌面端入口
+│   ├── desktop/          # MyGo 桌面端入口
 │   └── server/           # 独立 Web 服务入口
 ├── internal/
 │   ├── appserver/        # HTTP 服务与配置加载
@@ -149,7 +146,7 @@ wails3 task package:darwin
 ├── example/              # 独立命令行解析与拉流示例
 ├── docs/                 # 专题技术文档
 ├── config.yaml           # 服务端默认配置
-└── Taskfile.yml          # Wails 桌面构建任务
+└── Taskfile.yml          # MyGo 桌面构建任务
 ```
 
 ## 命令行示例

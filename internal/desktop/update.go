@@ -3,21 +3,28 @@ package desktop
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v3/pkg/updater"
+	"github.com/egoist/mygo"
 )
+
+func desktopBuildVersion() string {
+	if mygo.IsDev() {
+		return "dev"
+	}
+	return releaseTag(mygo.App.Version())
+}
+
+func releaseTag(version string) string {
+	return "v" + strings.TrimPrefix(version, "v")
+}
 
 type updateReleaseView struct {
 	Version string    `json:"version"`
 	Notes   string    `json:"notes"`
 	Date    time.Time `json:"date"`
-	Size    int64     `json:"size"`
 }
 
 type updateView struct {
@@ -26,44 +33,50 @@ type updateView struct {
 	Checked  time.Time          `json:"checked_at,omitzero"`
 	Release  *updateReleaseView `json:"release,omitempty"`
 	Received int64              `json:"received"`
+	Total    int64              `json:"total"`
 	Error    string             `json:"error,omitempty"`
 }
 
-type desktopUpdates struct {
-	ctx            context.Context
-	cancel         context.CancelFunc
-	engine         *updater.Updater
-	quit           func()
-	preserveLaunch func(string) (func(), error)
-
-	mu     sync.Mutex
-	view   updateView
-	closed bool
-	done   chan struct{}
+type desktopRelease struct {
+	view    updateReleaseView
+	install func(context.Context, func(int64, int64)) error
 }
 
-func newDesktopUpdates(parent context.Context, version string, provider updater.Provider, quit func(), preserveLaunch func(string) (func(), error)) *desktopUpdates {
+type checkDesktopRelease func(context.Context) (*desktopRelease, error)
+
+func checkMyGoUpdate(ctx context.Context) (*desktopRelease, error) {
+	release, err := mygo.Updater.Check(ctx)
+	if err != nil || release == nil {
+		return nil, err
+	}
+	return &desktopRelease{
+		view:    updateReleaseView{Version: releaseTag(release.Version), Notes: release.Notes, Date: release.Date},
+		install: release.Install,
+	}, nil
+}
+
+type desktopUpdates struct {
+	ctx      context.Context
+	cancel   context.CancelFunc
+	check    checkDesktopRelease
+	relaunch func()
+
+	mu      sync.Mutex
+	view    updateView
+	release *desktopRelease
+	closed  bool
+	done    chan struct{}
+}
+
+func newDesktopUpdates(parent context.Context, version string, enabled bool, check checkDesktopRelease, relaunch func()) *desktopUpdates {
 	ctx, cancel := context.WithCancel(parent)
 	u := &desktopUpdates{
-		ctx: ctx, cancel: cancel, quit: quit, preserveLaunch: preserveLaunch,
+		ctx: ctx, cancel: cancel, check: check, relaunch: relaunch,
 		view: updateView{Current: version, Phase: "idle"},
 	}
-	if _, ok := parseStableVersion(version); !ok {
+	if !enabled {
 		u.view.Phase = "disabled"
-		u.view.Error = "开发构建仅在打包时注入正式版本号后支持版本检查"
-		return u
-	}
-	if updateAsset(runtime.GOOS, runtime.GOARCH) == "" {
-		u.view.Phase = "disabled"
-		u.view.Error = "当前平台无在线升级安装包"
-		return u
-	}
-	u.engine = updater.New(u)
-	if err := u.engine.Init(updater.Config{
-		CurrentVersion: version, Providers: []updater.Provider{provider}, Window: updater.WindowNone,
-	}); err != nil {
-		u.engine = nil
-		u.view.Phase, u.view.Error = "disabled", "无法初始化在线升级"
+		u.view.Error = "此构建不支持应用内更新，请从 GitHub Releases 下载新版。"
 	}
 	return u
 }
@@ -77,7 +90,7 @@ func (u *desktopUpdates) snapshot() updateView {
 func (u *desktopUpdates) begin(action, version string) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.engine == nil || u.closed {
+	if u.closed || u.view.Phase == "disabled" {
 		return errors.New("当前构建无法在线升级")
 	}
 	if u.done != nil || u.view.Phase == "restarting" {
@@ -85,106 +98,70 @@ func (u *desktopUpdates) begin(action, version string) error {
 	}
 	switch action {
 	case "check":
-		if u.view.Phase == "ready" {
-			return errors.New("已校验的更新等待安装")
-		}
-		u.view.Release, u.view.Phase = nil, "checking"
-	case "download", "install":
-		if u.view.Release == nil || version != u.view.Release.Version {
+		u.release, u.view.Release, u.view.Phase = nil, nil, "checking"
+	case "install":
+		if u.release == nil || version != u.release.view.Version || u.view.Phase != "available" {
 			return errors.New("所选版本已变化，请重新检查")
 		}
-		phase := "available"
-		if action == "install" {
-			phase = "ready"
-		}
-		if u.view.Phase != phase {
-			return errors.New("当前更新尚未到达该步骤")
-		}
-		if action == "download" {
-			u.view.Phase, u.view.Received = "downloading", 0
-		} else {
-			u.view.Phase = "restarting"
-		}
+		u.view.Phase = "installing"
+		u.view.Received, u.view.Total = 0, 0
 	default:
 		return errors.New("未知更新操作")
 	}
 	u.view.Error = ""
 	u.done = make(chan struct{})
-	go u.run(action, version, u.done)
+	go u.run(action, u.release, u.done)
 	return nil
 }
 
-func (u *desktopUpdates) run(action, version string, done chan struct{}) {
+func (u *desktopUpdates) run(action string, release *desktopRelease, done chan struct{}) {
+	var relaunch bool
 	switch action {
 	case "check":
-		release, err := u.engine.Check(u.ctx)
+		ctx, cancel := context.WithTimeout(u.ctx, 30*time.Second)
+		found, err := u.check(ctx)
+		cancel()
 		u.mu.Lock()
 		u.view.Checked = time.Now()
 		switch {
 		case err != nil:
 			u.view.Phase, u.view.Error = "error", err.Error()
-		case release == nil:
+		case found == nil:
 			u.view.Phase = "current"
 		default:
-			u.view.Phase = "available"
-			u.view.Release = &updateReleaseView{Version: release.Version, Notes: release.Notes, Date: release.PublishedAt, Size: release.Artifact.Size}
-		}
-	case "download":
-		err := u.engine.DownloadAndInstall(u.ctx) // Wails stages the verified file. Restart alone replaces the running app.
-		u.mu.Lock()
-		if err != nil {
-			u.view.Phase, u.view.Error, u.view.Received = "available", err.Error(), 0
-		} else {
-			u.view.Phase, u.view.Received = "ready", u.view.Release.Size
-			if u.closed {
-				u.removeStaged()
-			}
+			u.release, u.view.Release, u.view.Phase = found, &found.view, "available"
 		}
 	case "install":
-		err := u.restart(version)
+		ctx, cancel := context.WithTimeout(u.ctx, 15*time.Minute)
+		err := release.install(ctx, func(received, total int64) {
+			u.mu.Lock()
+			u.view.Received, u.view.Total = received, total
+			u.mu.Unlock()
+		})
+		cancel()
 		u.mu.Lock()
 		if err != nil {
-			u.view.Phase, u.view.Error = "ready", err.Error()
-			if u.closed {
-				u.removeStaged()
-			}
+			u.view.Phase, u.view.Error = "available", err.Error()
+		} else {
+			u.view.Phase = "restarting"
+			relaunch = !u.closed
 		}
 	}
 	u.done = nil
 	close(done)
 	u.mu.Unlock()
-}
-
-func (u *desktopUpdates) restart(version string) error {
-	var undo func()
-	if u.preserveLaunch != nil {
-		var err error
-		undo, err = u.preserveLaunch(version)
-		if err != nil {
-			return err
-		}
+	if relaunch {
+		u.relaunch()
 	}
-	if err := u.engine.Restart(u.ctx); err != nil {
-		if undo != nil {
-			undo()
-		}
-		return err
-	}
-	return nil
 }
 
 func (u *desktopUpdates) close() {
 	u.mu.Lock()
 	u.closed = true
 	u.cancel()
-	done, restarting := u.done, u.view.Phase == "restarting"
-	if u.view.Phase == "ready" {
-		u.removeStaged()
-	}
+	done := u.done
 	u.mu.Unlock()
-	// Restart invokes the native Quit callback within its worker. Wails owns
-	// the staged package once the installer has been handed off.
-	if done != nil && !restarting {
+	if done != nil {
 		timer := time.NewTimer(2 * time.Second)
 		defer timer.Stop()
 		select {
@@ -193,34 +170,3 @@ func (u *desktopUpdates) close() {
 		}
 	}
 }
-
-func (u *desktopUpdates) removeStaged() {
-	if path := u.engine.DownloadedPath(); path != "" {
-		parent := filepath.Dir(path)
-		if filepath.IsAbs(parent) && strings.HasPrefix(filepath.Base(parent), "wails-update-") {
-			_ = os.RemoveAll(parent)
-		}
-	}
-}
-
-// The shell renders the updater UI. Translate the staging lifecycle without
-// exposing local file paths or any of the release provider's internal metadata.
-func (u *desktopUpdates) Emit(event string, data ...any) bool {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	switch event {
-	case updater.EventDownloadProgress:
-		if progress, ok := data[0].(updater.Progress); ok {
-			u.view.Received = progress.Written
-		}
-	case updater.EventVerifying:
-		u.view.Phase = "verifying"
-	case updater.EventInstalling:
-		u.view.Phase = "preparing"
-	}
-	return true
-}
-
-func (u *desktopUpdates) Quit()                                               { u.quit() }
-func (*desktopUpdates) OnEvent(string, func(any)) func()                      { return func() {} }
-func (*desktopUpdates) OpenWindow(updater.WindowOptions) updater.WindowHandle { return nil }

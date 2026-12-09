@@ -34,7 +34,7 @@ func (s Shell) serveUpdates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := strings.TrimPrefix(r.URL.Path, "/desktop-update/")
-	if action != "check" && action != "download" && action != "install" {
+	if action != "check" && action != "install" {
 		writeSettingsError(w, http.StatusNotFound, "更新操作不存在")
 		return
 	}
@@ -56,7 +56,7 @@ func (s Shell) serveUpdates(w http.ResponseWriter, r *http.Request) {
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF ||
-			input.Version == "" || (action == "install" && !input.Confirmed) {
+			input.Version == "" || !input.Confirmed {
 			writeSettingsError(w, http.StatusBadRequest, "更新请求格式无效或尚未确认安装")
 			return
 		}

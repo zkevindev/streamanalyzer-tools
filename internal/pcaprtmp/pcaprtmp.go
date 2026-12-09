@@ -1,14 +1,17 @@
 package pcaprtmp
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
+	"io"
 	"net"
+	"os"
 	"sort"
 
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
-	"github.com/google/gopacket/pcap"
+	"github.com/google/gopacket/pcapgo"
 )
 
 // Direction indicates which side carries media payload for RTMP.
@@ -23,9 +26,9 @@ const (
 )
 
 type FlowMeta struct {
-	HasSYN      bool
-	SYNCount    int
-	TCPPktCount int
+	HasSYN       bool
+	SYNCount     int
+	TCPPktCount  int
 	PayloadBytes int
 
 	ServerIP   string
@@ -61,7 +64,7 @@ func DefaultOptions(serverPort layers.TCPPort) Options {
 	}
 }
 
-// ExtractFlowsFromPCAP extracts RTMP candidate TCP flows from pcap/pcapng (pcap.OpenOffline),
+// ExtractFlowsFromPCAP extracts RTMP candidate TCP flows from pcap/pcapng files,
 // and assembles payload streams for both directions.
 //
 // It is intentionally strict about gaps: if a direction has missing segments, the flow
@@ -195,18 +198,51 @@ func makeConnKey(ip1 string, port1 layers.TCPPort, ip2 string, port2 layers.TCPP
 	return connKey{a: b, b: a}
 }
 
+// The reassembler needs only file-backed packet data, not libpcap's capture
+// APIs. The Go readers keep the same feature on Windows and Linux without cgo.
+func openCapture(path string) (gopacket.PacketDataSource, func() error, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	input := bufio.NewReader(file)
+	magic, err := input.Peek(4)
+	if err != nil {
+		file.Close()
+		return nil, nil, err
+	}
+	var reader gopacket.PacketDataSource
+	if bytes.Equal(magic, []byte{0x0a, 0x0d, 0x0d, 0x0a}) {
+		opts := pcapgo.DefaultNgReaderOptions
+		opts.WantMixedLinkType = true
+		reader, err = pcapgo.NewNgReader(input, opts)
+	} else {
+		reader, err = pcapgo.NewReader(input)
+	}
+	if err != nil {
+		file.Close()
+		return nil, nil, err
+	}
+	return reader, file.Close, nil
+}
+
 func pass1CollectFlows(pcapPath string, opt Options) (map[connKey]FlowMeta, error) {
-	handle, err := pcap.OpenOffline(pcapPath)
+	source, closeCapture, err := openCapture(pcapPath)
 	if err != nil {
 		return nil, err
 	}
-	defer handle.Close()
-
-	source := gopacket.NewPacketSource(handle, handle.LinkType())
+	defer closeCapture()
 
 	selected := make(map[connKey]FlowMeta)
-	for packet := range source.Packets() {
-		srcIP, dstIP, srcPort, dstPort, _, syn, payload, ok := parseTCPFromPacketData(packet.Data())
+	for {
+		packet, _, err := source.ReadPacketData()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		srcIP, dstIP, srcPort, dstPort, _, syn, payload, ok := parseTCPFromPacketData(packet)
 		if !ok {
 			continue
 		}
@@ -262,17 +298,23 @@ func pass1CollectFlows(pcapPath string, opt Options) (map[connKey]FlowMeta, erro
 }
 
 func pass2CollectSegments(pcapPath string, opt Options, selected map[connKey]FlowMeta) (map[connKey]flowSegs, error) {
-	handle, err := pcap.OpenOffline(pcapPath)
+	source, closeCapture, err := openCapture(pcapPath)
 	if err != nil {
 		return nil, err
 	}
-	defer handle.Close()
+	defer closeCapture()
 
-	source := gopacket.NewPacketSource(handle, handle.LinkType())
 	segs := make(map[connKey]flowSegs, len(selected))
 
-	for packet := range source.Packets() {
-		srcIP, dstIP, srcPort, dstPort, seq, _, payload, ok := parseTCPFromPacketData(packet.Data())
+	for {
+		packet, _, err := source.ReadPacketData()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		srcIP, dstIP, srcPort, dstPort, seq, _, payload, ok := parseTCPFromPacketData(packet)
 		if !ok {
 			continue
 		}
@@ -373,9 +415,12 @@ func parseTCPFromPacketData(data []byte) (srcIP, dstIP net.IP, srcPort, dstPort 
 			return nil, nil, 0, 0, 0, false, nil, false
 		}
 		ihl := int(data[0]&0x0f) * 4
-		if ihl < 20 || len(data) < ihl+20 {
+		ipLength := int(binary.BigEndian.Uint16(data[2:4]))
+		if ihl < 20 || min(len(data), ipLength) < ihl+20 {
 			return nil, nil, 0, 0, 0, false, nil, false
 		}
+		// Ignore Ethernet padding after the IPv4 datagram (not TCP payload).
+		data = data[:min(len(data), ipLength)]
 		srcIP = net.IPv4(data[12], data[13], data[14], data[15])
 		dstIP = net.IPv4(data[16], data[17], data[18], data[19])
 
@@ -386,7 +431,7 @@ func parseTCPFromPacketData(data []byte) (srcIP, dstIP net.IP, srcPort, dstPort 
 		flags := data[tcpStart+13]
 		syn = (flags & 0x02) != 0
 
-		doff := int((data[tcpStart+12] >> 4) & 0x0f) * 4
+		doff := int((data[tcpStart+12]>>4)&0x0f) * 4
 		if doff < 20 || len(data) < tcpStart+doff {
 			return nil, nil, 0, 0, 0, false, nil, false
 		}
@@ -396,4 +441,3 @@ func parseTCPFromPacketData(data []byte) (srcIP, dstIP net.IP, srcPort, dstPort 
 		return nil, nil, 0, 0, 0, false, nil, false
 	}
 }
-

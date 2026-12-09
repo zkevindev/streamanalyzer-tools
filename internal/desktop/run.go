@@ -8,24 +8,37 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 
-	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/updater"
+	"github.com/egoist/mygo"
 )
 
 func Run() {
-	updater.HandleHelperMode()
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	// The CLI invokes the entry point to discover bindings. It must not open
+	// application data or start the workbench while compiling a package.
+	if os.Getenv("MYGO_GENERATE") != "" {
+		return mygo.App.Run()
+	}
 	dataDir := flag.String("data-dir", "", "data directory (defaults to the system application data directory)")
 	flag.Parse()
 
-	executable, executableErr := os.Executable()
 	customDir := *dataDir
-	if customDir == "" && executableErr == nil {
+	version := desktopBuildVersion()
+	if executable, err := os.Executable(); customDir == "" && err == nil {
 		if path, err := relaunchFile(executable); err == nil {
-			customDir = resumeUpdateDirectory(path, desktopVersion)
+			customDir = resumeUpdateDirectory(path, version)
 		}
 	}
+
 	desktop := NewApp()
+	shutdown := sync.OnceFunc(desktop.Shutdown)
+	defer shutdown()
 	dir, err := dataDirectory(customDir)
 	if err == nil {
 		err = desktop.Startup(dir)
@@ -35,60 +48,53 @@ func Run() {
 		desktop.startupError = fmt.Sprintf("启动本地服务失败：%v", err)
 	}
 
-	var window *application.WebviewWindow
-	var app *application.App
-	explicitDir := ""
-	if customDir != "" {
-		explicitDir = dir
-	}
 	desktop.updateToken = rand.Text()
-	desktop.updates = newDesktopUpdates(desktop.ctx, desktopVersion, newDesktopReleaseProvider(), func() { app.Quit() }, func(version string) (func(), error) {
-		if executableErr != nil {
-			return nil, executableErr
-		}
-		return preserveUpdateLaunch(executable, explicitDir, version)
-	})
-	app = application.New(application.Options{
-		Name: "Stream Analyzer",
-		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: true,
-		},
-		Assets: application.AssetOptions{Handler: Shell{
-			App: desktop,
-			SaveFile: func(filename string) (string, error) {
-				return normalizeFileSelection(app.Dialog.SaveFile().SetMessage("保存排障产物").SetFilename(filename).
-					CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection())
-			},
-			ChooseAgentFile: func() (string, error) {
-				return normalizeFileSelection(app.Dialog.OpenFile().SetTitle("选择 ACP 启动程序").
-					SetMessage("选择已安装的 ACP 启动程序").SetButtonText("选择").
-					CanChooseFiles(true).CanChooseDirectories(false).TreatsFilePackagesAsDirectories(true).
-					AttachToWindow(window).PromptForSingleSelection())
-			},
-		}},
-		OnShutdown: desktop.Shutdown,
-	})
-	window = app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:            "Stream Analyzer",
-		URL:              "/",
-		Width:            1280,
-		Height:           840,
-		MinWidth:         760,
-		MinHeight:        620,
-		BackgroundColour: application.NewRGB(242, 245, 249),
-	})
-	if err := app.Run(); err != nil {
-		desktop.Shutdown()
-		log.Fatal(err)
-	}
-}
+	desktop.updates = newDesktopUpdates(desktop.ctx, version, mygo.Updater.Enabled(),
+		checkMyGoUpdate, func() {
+			if customDir != "" {
+				mygo.App.Relaunch("-data-dir", dir)
+				return
+			}
+			mygo.App.Relaunch()
+		})
 
-func normalizeFileSelection(path string, err error) (string, error) {
-	// Wails exposes Windows dialog cancellation through an internal error sentinel.
-	if runtime.GOOS == "windows" && path == "" && err != nil && err.Error() == "cancelled by user" {
-		return "", nil
+	var window *mygo.Window
+	windowReady := make(chan struct{})
+	if err := mygo.Protocol.Handle("mygo", Shell{
+		App: desktop,
+		SaveFile: func(filename string) (string, error) {
+			<-windowReady
+			return mygo.Dialog.Save(mygo.SaveDialogOptions{
+				Parent: window, Title: "保存排障产物", DefaultPath: filename,
+				CreateDirectories: true,
+			})
+		},
+		ChooseAgentFile: func() (string, error) {
+			<-windowReady
+			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+				Parent: window, Title: "选择 ACP 启动程序", Message: "选择已安装的 ACP 启动程序",
+				ButtonLabel: "选择", TreatPackagesAsDirectories: true,
+			})
+			if err != nil || len(paths) == 0 {
+				return "", err
+			}
+			return paths[0], nil
+		},
+	}); err != nil {
+		return err
 	}
-	return path, err
+	defer mygo.Protocol.Unhandle("mygo")
+
+	mygo.App.SetName("Stream Analyzer")
+	mygo.App.OnQuit(shutdown)
+	mygo.App.WhenReady(func() {
+		window = mygo.NewWindow(mygo.WindowOptions{
+			Title: "Stream Analyzer", URL: "/", Width: 1280, Height: 840,
+			MinWidth: 760, MinHeight: 620, BackgroundColor: "#f2f5f9",
+		})
+		close(windowReady)
+	})
+	return mygo.App.Run()
 }
 
 func dataDirectory(explicit string) (string, error) {
