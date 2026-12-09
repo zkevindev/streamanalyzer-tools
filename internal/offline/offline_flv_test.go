@@ -64,6 +64,11 @@ func TestRunFLVProfileAndEnhancedAVC(t *testing.T) {
 		t.Fatal(err)
 	}
 	ext := &flvExtractor{outDir: enhancedDir, avccNALUSize: 4, hvcNALUSize: 4}
+	t.Cleanup(func() {
+		if err := ext.close(); err != nil {
+			t.Error(err)
+		}
+	})
 	var header bytes.Buffer
 	header.WriteByte(0x90)
 	header.WriteString("avc1")
@@ -140,7 +145,7 @@ func TestRunFLVAndTSFixtures(t *testing.T) {
 	}
 }
 
-func writeLegacyFLV(path string, avcc []byte) error {
+func writeLegacyFLV(path string, avcc []byte, offsets ...int32) error {
 	buf := &bytes.Buffer{}
 	enc, err := flv.NewEncoder(buf, flv.FlagsAudio|flv.FlagsVideo)
 	if err != nil {
@@ -154,7 +159,11 @@ func writeLegacyFLV(path string, avcc []byte) error {
 	}}); err != nil {
 		return err
 	}
-	for _, ts := range []uint32{0, 40} {
+	for i, ts := range []uint32{0, 40} {
+		var cts int32
+		if i < len(offsets) {
+			cts = offsets[i]
+		}
 		frameType := tag.FrameTypeInterFrame
 		nal := []byte{0x41, 0x9a, 0x00, 0x01}
 		if ts == 0 {
@@ -163,10 +172,11 @@ func writeLegacyFLV(path string, avcc []byte) error {
 		}
 		payload := append([]byte{0, 0, 0, byte(len(nal))}, nal...)
 		if err := enc.Encode(&tag.FlvTag{TagType: tag.TagTypeVideo, Timestamp: ts, Data: &tag.VideoData{
-			FrameType:     frameType,
-			CodecID:       tag.CodecIDAVC,
-			AVCPacketType: tag.AVCPacketTypeNALU,
-			Data:          bytes.NewReader(payload),
+			FrameType:       frameType,
+			CodecID:         tag.CodecIDAVC,
+			AVCPacketType:   tag.AVCPacketTypeNALU,
+			CompositionTime: cts,
+			Data:            bytes.NewReader(payload),
 		}}); err != nil {
 			return err
 		}

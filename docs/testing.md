@@ -6,6 +6,8 @@
 go test ./...
 ```
 
+离线 FLV 提取的 [性能基线、合法媒体性质与复现命令](offline-flv-verification.md) 单列；不需要连接真实流地址。
+
 仓库另有多组基于真实 Chrome 浏览器与本地固定素材（Fixture）的端到端（E2E）回归脚本，位于 `internal/handler/testdata/`。执行前需准备 Node.js、Chrome 浏览器，部分用例需要本机 `ffmpeg` 与 `ffprobe`。
 
 ## 1. H.265 RTSP 预览回归
