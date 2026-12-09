@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -36,9 +37,9 @@ func TestChooseAgentFile(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			called := false
-			shell := Shell{
-				App: &App{modelSettings: &modelSettings{}, modelSettingsToken: token},
-				ChooseAgentFile: func() (string, error) {
+			shell := shellHandler{
+				App: &appState{modelSettings: &modelSettings{}, modelSettingsToken: token},
+				ChooseAgentFile: func(context.Context) (string, error) {
 					called = true
 					return test.path, test.pickerErr
 				},

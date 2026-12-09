@@ -33,15 +33,18 @@ func OfflineFrameDetailsFromPath(inputPath string) ([]models.OfflineFrameDetail,
 
 // OfflineFrameDetailsWithContext 支持取消信号的 MP4 帧明细提取，并附带每帧字节定位信息。
 func OfflineFrameDetailsWithContext(ctx context.Context, inputPath string) ([]models.OfflineFrameDetail, string, string, *models.OfflineMediaProfile, error) {
-	if ctx != nil && ctx.Err() != nil {
-		return nil, "", "", nil, ctx.Err()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, "", "", nil, err
 	}
 	f, err := os.Open(inputPath)
 	if err != nil {
 		return nil, "", "", nil, err
 	}
 	defer f.Close()
-	r := bufseekio.NewReadSeeker(f, 128*1024, 4)
+	r := contextReadSeeker{ctx: ctx, source: bufseekio.NewReadSeeker(f, 128*1024, 4)}
 	trakRoots, err := CollectTrakRoots(r)
 	if err != nil {
 		return nil, "", "", nil, err

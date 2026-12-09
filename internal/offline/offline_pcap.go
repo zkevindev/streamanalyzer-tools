@@ -23,7 +23,7 @@ func (m *Manager) runPCAP(task *models.OfflineTask, taskDir string, summary *mod
 	}
 
 	opt := pcaprtmp.DefaultOptions(layers.TCPPort(task.ServerPort))
-	flows, err := pcaprtmp.ExtractFlowsFromPCAP(task.InputPath, opt)
+	flows, err := pcaprtmp.ExtractFlowsFromPCAPContext(ctx, task.InputPath, opt)
 	if err != nil {
 		return err
 	}
@@ -78,7 +78,7 @@ func (m *Manager) runPCAP(task *models.OfflineTask, taskDir string, summary *mod
 			return err
 		}
 
-		fr.RawPath = filepath.Join(dirOut, fmt.Sprintf("flow%03d_%s.raw", flowID, rawDir))
+		fr.RawPath = filepath.Join(dirOut, fmt.Sprintf("flow%03d_%s.raw", flowID, dir))
 		if err := os.WriteFile(fr.RawPath, raw, 0o644); err != nil {
 			return err
 		}

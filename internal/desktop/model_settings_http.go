@@ -19,7 +19,7 @@ import (
 
 const settingsHeader = "X-StreamAnalyzer-Settings"
 
-func (s Shell) serveModelSettings(w http.ResponseWriter, r *http.Request) {
+func (s shellHandler) serveModelSettings(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -147,7 +147,7 @@ func testModelSettings(w http.ResponseWriter, ctx context.Context, settings *mod
 	}
 }
 
-func (s Shell) chooseAgentFile(w http.ResponseWriter, r *http.Request) {
+func (s shellHandler) chooseAgentFile(w http.ResponseWriter, r *http.Request) {
 	if !decodeModelSettingsRequest(w, r, &struct{}{}) {
 		return
 	}
@@ -156,7 +156,7 @@ func (s Shell) chooseAgentFile(w http.ResponseWriter, r *http.Request) {
 		writeSettingsError(w, http.StatusServiceUnavailable, pickerError)
 		return
 	}
-	path, err := s.ChooseAgentFile()
+	path, err := s.ChooseAgentFile(r.Context())
 	if err != nil {
 		writeSettingsError(w, http.StatusServiceUnavailable, pickerError)
 		return
@@ -179,7 +179,7 @@ func (s Shell) chooseAgentFile(w http.ResponseWriter, r *http.Request) {
 	}{Command: path})
 }
 
-func (s Shell) explainWithLocalAgent(w http.ResponseWriter, r *http.Request) {
+func (s shellHandler) explainWithLocalAgent(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		RunID   string `json:"run_id"`
 		Refresh bool   `json:"refresh"`

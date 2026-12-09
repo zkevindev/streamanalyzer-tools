@@ -20,6 +20,7 @@ import (
 type runningEntry struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
+	done       chan struct{}
 	lastUpdate time.Time
 }
 
@@ -28,6 +29,7 @@ type Manager struct {
 	mu      sync.RWMutex
 	tasks   map[string]*models.OfflineTask
 	running map[string]*runningEntry
+	closed  bool
 }
 
 func NewManager(baseDir string) *Manager {
@@ -37,6 +39,29 @@ func NewManager(baseDir string) *Manager {
 		running: make(map[string]*runningEntry),
 	}
 }
+
+// Close rejects new work, cancels active parsers, and waits for their final
+// task.json writes. A timed-out caller may call Close again to wait longer.
+func (m *Manager) Close(ctx context.Context) error {
+	m.mu.Lock()
+	m.closed = true
+	wait := make([]<-chan struct{}, 0, len(m.running))
+	for _, worker := range m.running {
+		worker.cancel()
+		wait = append(wait, worker.done)
+	}
+	m.mu.Unlock()
+	for _, done := range wait {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+var errManagerClosed = errors.New("离线解析服务正在关闭")
 
 func (m *Manager) BaseDir() string { return m.baseDir }
 
@@ -93,6 +118,9 @@ func (m *Manager) CreateTask(req *models.OfflineTaskRequest, uploadedFilename st
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if m.closed {
+		return nil, "", errManagerClosed
+	}
 	taskID := fmt.Sprintf("offline_%d", time.Now().UnixNano())
 	taskDir := filepath.Join(m.baseDir, "offline", taskID)
 	inputDir := filepath.Join(taskDir, "input")
@@ -145,8 +173,8 @@ func (m *Manager) CreateLocalTask(req *models.OfflineTaskRequest, localPath stri
 		}
 		return nil, fmt.Errorf("无法访问本地文件: %w", err)
 	}
-	if st.IsDir() {
-		return nil, fmt.Errorf("指定路径是目录而非文件: %s", absPath)
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("指定路径不是普通文件: %s", absPath)
 	}
 	f, err := os.Open(absPath)
 	if err != nil {
@@ -157,6 +185,9 @@ func (m *Manager) CreateLocalTask(req *models.OfflineTaskRequest, localPath stri
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if m.closed {
+		return nil, errManagerClosed
+	}
 	taskID := fmt.Sprintf("offline_%d", time.Now().UnixNano())
 	taskDir := filepath.Join(m.baseDir, "offline", taskID)
 	if err := os.MkdirAll(taskDir, 0o755); err != nil {
@@ -216,6 +247,10 @@ func (m *Manager) PrepareTask(taskID string, skipExplicit bool) (*models.Offline
 
 func (m *Manager) StartTask(taskID string) error {
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return errManagerClosed
+	}
 	task, ok := m.tasks[taskID]
 	if !ok {
 		m.mu.Unlock()
@@ -226,7 +261,7 @@ func (m *Manager) StartTask(taskID string) error {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m.running[taskID] = &runningEntry{ctx: ctx, cancel: cancel}
+	m.running[taskID] = &runningEntry{ctx: ctx, cancel: cancel, done: make(chan struct{})}
 
 	task.Status = models.OfflineStatusRunning
 	task.Error = ""
@@ -298,6 +333,10 @@ func (m *Manager) ReparseTask(taskID string) (*models.OfflineTask, error) {
 		return nil, fmt.Errorf("invalid task id")
 	}
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, errManagerClosed
+	}
 	task, ok := m.tasks[taskID]
 	if !ok {
 		m.mu.Unlock()
@@ -330,7 +369,7 @@ func (m *Manager) ReparseTask(taskID string) (*models.OfflineTask, error) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	m.running[taskID] = &runningEntry{ctx: ctx, cancel: cancel}
+	m.running[taskID] = &runningEntry{ctx: ctx, cancel: cancel, done: make(chan struct{})}
 
 	task.Status = models.OfflineStatusRunning
 	task.Error = ""
@@ -520,15 +559,6 @@ func isSafeTaskID(id string) bool {
 }
 
 func (m *Manager) run(ctx context.Context, taskID string) {
-	defer func() {
-		m.mu.Lock()
-		if entry := m.running[taskID]; entry != nil && entry.cancel != nil {
-			entry.cancel()
-		}
-		delete(m.running, taskID)
-		m.mu.Unlock()
-	}()
-
 	m.mu.RLock()
 	orig, ok := m.tasks[taskID]
 	if !ok {
@@ -578,6 +608,16 @@ func (m *Manager) run(ctx context.Context, taskID string) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// Publish a terminal status and release the worker in one critical section.
+	// A new reparse must never be canceled/removed by its predecessor.
+	canceled = canceled || ctx.Err() != nil
+	if entry := m.running[taskID]; entry != nil {
+		entry.cancel()
+		if entry.done != nil {
+			defer close(entry.done)
+		}
+		delete(m.running, taskID)
+	}
 	cur := m.tasks[taskID]
 	if cur == nil {
 		return

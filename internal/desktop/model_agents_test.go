@@ -27,7 +27,7 @@ func TestDesktopACPDiscoveryRequiresSettingsToken(t *testing.T) {
 	}
 	t.Setenv("PATH", dir)
 	const token = "desktop-settings-token"
-	shell := Shell{App: &App{modelSettings: &modelSettings{}, modelSettingsToken: token}}
+	shell := shellHandler{App: &appState{modelSettings: &modelSettings{}, modelSettingsToken: token}}
 	for _, test := range []struct {
 		method, path, token string
 		status              int

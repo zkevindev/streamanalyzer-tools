@@ -1,7 +1,7 @@
 package main
 
-import "streamanalyzer/internal/desktop"
+import "streamanalyzer/internal/mygodesktop"
 
 func main() {
-	desktop.Run()
+	mygodesktop.Main()
 }

@@ -7,32 +7,28 @@ import (
 	"io"
 	"net/http"
 
+	"streamanalyzer/internal/simulator"
 	"streamanalyzer/internal/simulator/gb28181"
-	"streamanalyzer/internal/simulator/hlsorigin"
-	"streamanalyzer/internal/simulator/mediasource"
-	"streamanalyzer/internal/simulator/onvif"
-	"streamanalyzer/internal/simulator/pusher"
-	"streamanalyzer/internal/simulator/sipphone"
-	"streamanalyzer/internal/simulator/whep"
 
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterSimulatorRoutes(r *gin.Engine, simulator *gb28181.Manager, onvifSimulator *onvif.Manager, sipSimulator *sipphone.Manager, hlsSimulator *hlsorigin.Manager, platform *gb28181.PlatformManager, media *mediasource.Manager, rtmp *mediasource.RTMPManager, whepSimulator *whep.Manager, pusherSimulator *pusher.Manager) {
-	r.GET("/simulators", localDiagnostics, func(c *gin.Context) {
-		serveEmbeddedStaticFile(c, "simulators.html")
-	})
-	r.GET("/simulators/scenarios", localDiagnostics, func(c *gin.Context) {
-		serveEmbeddedStaticFile(c, "simulator-scenarios.html")
-	})
-	registerONVIFRoutes(r, onvifSimulator)
-	registerSIPRoutes(r, sipSimulator)
-	registerHLSRoutes(r, hlsSimulator)
-	registerGBPlatformRoutes(r, platform, simulator)
-	registerMediaSimulatorRoutes(r, media)
-	registerRTMPSimulatorRoutes(r, rtmp)
-	registerWHEPSimulatorRoutes(r, whepSimulator)
-	registerPusherSimulatorRoutes(r, pusherSimulator)
+func registerSimulatorRoutes(r *gin.Engine, suite *simulator.Suite) {
+	r.GET("/simulators", localDiagnostics, func(c *gin.Context) { serveEmbeddedStaticFile(c, "simulators.html") })
+	r.GET("/simulators/scenarios", localDiagnostics, func(c *gin.Context) { serveEmbeddedStaticFile(c, "simulator-scenarios.html") })
+	registerONVIFRoutes(r, &suite.ONVIF)
+	registerSIPRoutes(r, &suite.SIP)
+	registerHLSRoutes(r, &suite.HLS)
+	registerGBPlatformRoutes(r, &suite.GBPlatform, &suite.GBDevice)
+	registerGBDeviceRoutes(r, &suite.GBDevice)
+	registerMediaSimulatorRoutes(r, &suite.Media)
+	registerRTMPSimulatorRoutes(r, &suite.RTMP)
+	RegisterRTSPSimulatorRoutes(r, &suite.RTSP)
+	registerWHEPSimulatorRoutes(r, &suite.WHEP)
+	registerPusherSimulatorRoutes(r, &suite.Pusher)
+}
+
+func registerGBDeviceRoutes(r *gin.Engine, simulator *gb28181.Manager) {
 	api := r.Group("/api/simulators/gb28181", localDiagnostics)
 	api.GET("", func(c *gin.Context) {
 		status, ok := simulator.StatusFor(c.Query("device_id"), c.Query("channel_id"))

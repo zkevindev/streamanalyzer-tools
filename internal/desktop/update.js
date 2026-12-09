@@ -12,14 +12,11 @@
     idle: '准备检查更新',
     checking: '正在检查 GitHub 正式版…',
     current: '当前已是最新正式版',
-    available: '可以下载安装包',
-    downloading: '正在下载安装包…',
-    verifying: '正在校验 SHA-256…',
-    preparing: '正在准备已校验的安装包…',
-    ready: '安装包已通过 SHA-256 校验',
-    restarting: '正在退出并应用更新…',
+    available: '发现可安装的新版',
+    installing: '正在下载、验证签名并安装新版…',
+    restarting: '安装完成，正在重启…',
   };
-  const active = new Set(['checking', 'downloading', 'verifying', 'preparing', 'restarting']);
+  const active = new Set(['checking', 'installing', 'restarting']);
   let state;
   let sending = false;
   let confirmVersion = '';
@@ -31,34 +28,32 @@
 
   function render() {
     if (!state) return;
-    const {current, release, phase, received} = state;
+    const {current, release, phase, received, total} = state;
     const blocked = sending || active.has(phase);
     el('desktop-version').textContent = current === 'dev' ? '开发构建' : current;
-    openButton.textContent = release ? (phase === 'ready' ? '更新已就绪' : '发现新版 ' + release.version) : '检查更新';
-    el('update-version').textContent = '当前版本 ' + current + (release ? ' → ' + release.version + ' · ' + megabytes(release.size) : '');
+    openButton.textContent = release ? ('发现新版 ' + release.version) : '检查更新';
+    el('update-version').textContent = '当前版本 ' + current + (release ? ' → ' + release.version : '');
     const notices = Boolean(release?.notes);
     el('update-note-label').hidden = el('update-notes').hidden = !notices;
     if (el('update-notes').textContent !== (release?.notes || '')) el('update-notes').textContent = release?.notes || '';
 
     const progress = el('update-progress');
-    progress.hidden = !['downloading', 'verifying', 'preparing'].includes(phase);
-    const percent = release ? Math.min(100, Math.floor(received * 100 / release.size)) : 0;
-    progress.value = percent;
+    progress.hidden = phase !== 'installing';
+    if (total > 0) progress.value = Math.min(100, Math.floor(received * 100 / total));
+    else progress.removeAttribute('value');
     const status = el('update-status');
-    status.textContent = requestError || state.error || (phase === 'downloading' && release
-      ? percent + '% · ' + megabytes(received) + ' / ' + megabytes(release.size) : statuses[phase] || '');
+    status.textContent = requestError || state.error || (phase === 'installing' && total > 0 && received < total
+      ? megabytes(received) + ' / ' + megabytes(total) : statuses[phase] || '');
     status.classList.toggle('error', Boolean(requestError || state.error));
 
-    const confirming = phase === 'ready' && confirmVersion === release?.version;
+    const confirming = phase === 'available' && confirmVersion === release?.version;
     el('update-confirm-copy').hidden = !confirming;
     el('update-confirm-copy').textContent = confirming ? '确认安装 ' + confirmVersion + ' 并重启？进行中的采样和模拟会话将结束。' : '';
-    el('update-check').hidden = confirming || phase === 'ready' || phase === 'restarting';
+    el('update-check').hidden = confirming || phase === 'restarting';
     el('update-check').disabled = blocked || phase === 'disabled';
-    el('update-download').hidden = phase !== 'available';
-    el('update-download').disabled = blocked;
-    installButton.hidden = phase !== 'ready';
+    installButton.hidden = phase !== 'available';
     installButton.disabled = blocked;
-    installButton.textContent = confirming ? '确认安装并重启' : '安装并重启';
+    installButton.textContent = confirming ? '确认安装并重启' : '下载并安装';
     closeButton.disabled = phase === 'restarting';
     closeButton.textContent = confirming ? '取消安装' : '关闭';
   }
@@ -118,7 +113,7 @@
   }
 
   function check() {
-    if (!['disabled', 'ready'].includes(state?.phase)) void start('check');
+    if (state?.phase !== 'disabled') void start('check');
   }
 
   function closeDialog() {
@@ -170,11 +165,8 @@
     }
   });
   el('update-check').addEventListener('click', check);
-  el('update-download').addEventListener('click', () => {
-    if (state?.release) void start('download', {version:state.release.version});
-  });
   installButton.addEventListener('click', () => {
-    if (state?.phase !== 'ready') return;
+    if (state?.phase !== 'available') return;
     const version = state.release.version;
     if (confirmVersion === version) {
       confirmVersion = '';

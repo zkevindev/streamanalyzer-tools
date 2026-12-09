@@ -52,7 +52,7 @@ func TestDesktopSavesSimulatorTrace(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "saved-trace.json")
-	shell := Shell{App: &App{server: server}, SaveFile: func(filename string) (string, error) {
+	shell := shellHandler{App: &appState{server: server}, SaveFile: func(_ context.Context, filename string) (string, error) {
 		if filename != "gb28181-trace.json" {
 			t.Fatalf("unexpected suggested filename: %s", filename)
 		}

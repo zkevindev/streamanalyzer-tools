@@ -1,21 +1,22 @@
+// Package desktop owns a desktop workbench session without depending on the
+// native GUI toolkit. A host supplies dialogs, updates, and relaunch behavior.
 package desktop
 
 import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"html"
+	"log"
 	"net/http"
 	"os"
-	"strings"
+	"sync"
 	"time"
 
 	"streamanalyzer/internal/appserver"
+	"streamanalyzer/internal/diagnostic"
 )
 
-type App struct {
-	ctx                context.Context
-	cancel             context.CancelFunc
+type appState struct {
 	server             *appserver.Server
 	startupError       string
 	modelSettings      *modelSettings
@@ -24,72 +25,91 @@ type App struct {
 	updateToken        string
 }
 
-func NewApp() *App {
-	ctx, cancel := context.WithCancel(context.Background())
-	return &App{ctx: ctx, cancel: cancel}
+// Options contains the platform operations needed by the desktop shell. A nil
+// update checker disables in-app updates; a host can omit either file dialog.
+type Options struct {
+	DataDirectory   string
+	Executable      string
+	Version         string
+	CheckUpdate     func(context.Context) (*Release, error)
+	Relaunch        func(...string)
+	SaveFile        func(context.Context, string) (string, error)
+	ChooseAgentFile func(context.Context) (string, error)
 }
 
-func (a *App) Startup(dataDirectory string) error {
+// Session owns the loopback workbench, shell handler, and update worker.
+type Session struct {
+	handler http.Handler
+	close   func() error
+}
+
+// Start initializes all services before publishing the shell. Startup errors
+// are shown in the shell, so the desktop window can explain why it is offline.
+func Start(opts Options) *Session {
+	return startSession(opts, openModelSettings)
+}
+
+type modelSettingsOpener func(string, diagnostic.ModelConfig) (*modelSettings, diagnostic.Explainer, error)
+
+func startSession(opts Options, openSettings modelSettingsOpener) *Session {
+	a := &appState{}
+	ctx, cancel := context.WithCancel(context.Background())
+	version := opts.Version
+	if version == "" {
+		version = "dev"
+	}
+	customDir := opts.DataDirectory
+	if customDir == "" && opts.Executable != "" {
+		if path, err := relaunchFile(opts.Executable); err == nil {
+			customDir = resumeUpdateDirectory(path, version)
+		}
+	}
+	dir, err := dataDirectory(customDir)
+	if err == nil {
+		err = a.startWorkbench(ctx, dir, openSettings)
+	}
+	if err != nil {
+		log.Printf("Start desktop service: %v", err)
+		a.startupError = fmt.Sprintf("启动本地服务失败：%v", err)
+	}
+
+	a.updateToken = rand.Text()
+	a.updates = newDesktopUpdates(ctx, version, opts.CheckUpdate != nil && opts.Relaunch != nil, opts.CheckUpdate, func() {
+		if customDir != "" && dir != "" {
+			opts.Relaunch("-data-dir", dir)
+			return
+		}
+		opts.Relaunch()
+	})
+	return &Session{
+		handler: shellHandler{App: a, SaveFile: opts.SaveFile, ChooseAgentFile: opts.ChooseAgentFile},
+		close: sync.OnceValue(func() error {
+			defer cancel()
+			a.updates.close()
+			shutdownCtx, stop := context.WithTimeout(context.Background(), 3*time.Second)
+			defer stop()
+			return a.server.Shutdown(shutdownCtx)
+		}),
+	}
+}
+
+func (s *Session) Handler() http.Handler { return s.handler }
+func (s *Session) Close() error          { return s.close() }
+
+func (a *appState) startWorkbench(ctx context.Context, dataDirectory string, openSettings modelSettingsOpener) error {
 	if err := os.MkdirAll(dataDirectory, 0o700); err != nil {
 		return err
 	}
 	cfg := &appserver.Config{}
 	cfg.Server.DataDir = dataDirectory
-	settings, model, _ := openModelSettings(dataDirectory, appserver.ModelConfigFromEnv())
-	server, err := appserver.StartWithModel(a.ctx, "127.0.0.1:0", cfg, model)
-	if err == nil {
-		a.server = server
-		a.modelSettings = settings
-		if settings != nil {
-			a.modelSettingsToken = rand.Text()
-		}
+	settings, model, _ := openSettings(dataDirectory, appserver.ModelConfigFromEnv())
+	server, err := appserver.StartWithModel(ctx, "127.0.0.1:0", cfg, model)
+	if err != nil {
+		return err
 	}
-	return err
-}
-
-func (a *App) Shutdown() {
-	if a.updates != nil {
-		a.updates.close()
+	a.server, a.modelSettings = server, settings
+	if settings != nil {
+		a.modelSettingsToken = rand.Text()
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	_ = a.server.Shutdown(shutdownCtx)
-	a.cancel()
-}
-
-type Shell struct {
-	App             *App
-	SaveFile        func(string) (string, error)
-	ChooseAgentFile func() (string, error)
-}
-
-func (s Shell) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/desktop-update.js" {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = w.Write([]byte(updateScript))
-		return
-	}
-	if r.URL.Path == "/desktop-update" || strings.HasPrefix(r.URL.Path, "/desktop-update/") {
-		s.serveUpdates(w, r)
-		return
-	}
-	switch r.URL.Path {
-	case "/model-settings", "/model-settings/test", "/model-settings/activate", "/model-settings/agents", "/model-settings/choose-agent", "/model-settings/explain":
-		s.serveModelSettings(w, r)
-		return
-	}
-	if r.Method == http.MethodPost && r.URL.Path == "/save-artifact" && s.SaveFile != nil {
-		s.download(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if s.App.startupError != "" {
-		_, _ = w.Write([]byte(errorHTML(s.App.startupError)))
-		return
-	}
-	_, _ = w.Write([]byte(shellHTML(s.App.server.URL(), s.App.modelSettingsToken, s.App.updateToken)))
-}
-
-func errorHTML(message string) string {
-	return fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stream Analyzer</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:14px system-ui,sans-serif;background:#0f172a;color:#e5e7eb}.box{max-width:680px;padding:28px;border:1px solid #334155;border-radius:12px;background:#1e293b}h1{margin:0 0 12px;font-size:18px;color:#fca5a5}p{margin:0;line-height:1.7;white-space:pre-wrap}</style></head><body><div class="box"><h1>Stream Analyzer 启动失败</h1><p>%s</p></div></body></html>`, html.EscapeString(message))
+	return nil
 }

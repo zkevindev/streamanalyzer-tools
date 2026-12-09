@@ -1,51 +1,48 @@
-//go:build darwin && cgo
-
 package desktop
 
 import (
 	"errors"
+	"sync"
 
-	"github.com/keybase/go-keychain"
+	"lds.li/keychain"
 )
 
 type systemModelCredentialStore struct{}
 
-func modelKeychainItem(account string) keychain.Item {
-	item := keychain.NewItem()
-	item.SetSecClass(keychain.SecClassGenericPassword)
-	item.SetService(modelCredentialService)
-	item.SetAccount(account)
-	item.SetSynchronizable(keychain.SynchronizableNo)
-	return item
-}
+// Keep the legacy service and per-profile account names. The file-based login
+// keychain works without CGO or a data-protection keychain entitlement. Use
+// raw bytes, not an external command or a file-backed credential fallback.
+var modelKeychain = sync.OnceValues(func() (*keychain.PasswordStore, error) {
+	return keychain.NewPasswordStore(keychain.PasswordStoreOptions{
+		Service: modelCredentialService,
+		Backend: keychain.BackendFile,
+	})
+})
 
 func (systemModelCredentialStore) Get(account string) (string, error) {
-	query := modelKeychainItem(account)
-	query.SetMatchLimit(keychain.MatchLimitOne)
-	query.SetReturnData(true)
-	found, err := keychain.QueryItem(query)
-	if errors.Is(err, keychain.ErrorItemNotFound) || (err == nil && len(found) == 0) {
-		return "", errModelCredentialNotFound
-	}
+	store, err := modelKeychain()
 	if err != nil {
 		return "", err
 	}
-	return string(found[0].Data), nil
+	value, err := store.Get(account)
+	if errors.Is(err, keychain.ErrItemNotFound) {
+		return "", errModelCredentialNotFound
+	}
+	return string(value), err
 }
 
 func (systemModelCredentialStore) Set(account, value string) error {
-	item := modelKeychainItem(account)
-	item.SetLabel(modelCredentialService)
-	item.SetData([]byte(value))
-	err := keychain.AddItem(item)
-	if !errors.Is(err, keychain.ErrorDuplicateItem) {
+	store, err := modelKeychain()
+	if err != nil {
 		return err
 	}
-	update := keychain.NewItem()
-	update.SetData([]byte(value))
-	return keychain.UpdateItem(modelKeychainItem(account), update)
+	return store.Set(account, []byte(value))
 }
 
 func (systemModelCredentialStore) Delete(account string) error {
-	return keychain.DeleteItem(modelKeychainItem(account))
+	store, err := modelKeychain()
+	if err != nil {
+		return err
+	}
+	return store.Delete(account)
 }

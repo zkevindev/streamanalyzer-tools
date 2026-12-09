@@ -2,13 +2,13 @@ package pcaprtmp
 
 import (
 	"bytes"
-	"encoding/binary"
-	"net"
+	"context"
+	"io"
 	"sort"
 
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
-	"github.com/google/gopacket/pcap"
+	"streamanalyzer/internal/capturefile"
 )
 
 // Direction indicates which side carries media payload for RTMP.
@@ -23,9 +23,9 @@ const (
 )
 
 type FlowMeta struct {
-	HasSYN      bool
-	SYNCount    int
-	TCPPktCount int
+	HasSYN       bool
+	SYNCount     int
+	TCPPktCount  int
 	PayloadBytes int
 
 	ServerIP   string
@@ -61,13 +61,18 @@ func DefaultOptions(serverPort layers.TCPPort) Options {
 	}
 }
 
-// ExtractFlowsFromPCAP extracts RTMP candidate TCP flows from pcap/pcapng (pcap.OpenOffline),
+// ExtractFlowsFromPCAP extracts RTMP candidate TCP flows from pcap/pcapng files,
 // and assembles payload streams for both directions.
 //
 // It is intentionally strict about gaps: if a direction has missing segments, the flow
 // will be returned without assembled bytes for that direction.
 func ExtractFlowsFromPCAP(pcapPath string, opt Options) ([]Flow, error) {
-	selected, err := pass1CollectFlows(pcapPath, opt)
+	return ExtractFlowsFromPCAPContext(context.Background(), pcapPath, opt)
+}
+
+// ExtractFlowsFromPCAPContext checks cancellation in both file passes.
+func ExtractFlowsFromPCAPContext(ctx context.Context, pcapPath string, opt Options) ([]Flow, error) {
+	selected, err := pass1CollectFlows(ctx, pcapPath, opt)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +80,7 @@ func ExtractFlowsFromPCAP(pcapPath string, opt Options) ([]Flow, error) {
 		return nil, nil
 	}
 
-	segs, err := pass2CollectSegments(pcapPath, opt, selected)
+	segs, err := pass2CollectSegments(ctx, pcapPath, opt, selected)
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +109,9 @@ func ExtractFlowsFromPCAP(pcapPath string, opt Options) ([]Flow, error) {
 
 	out := make([]Flow, 0, len(keys))
 	for _, item := range keys {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		fs := segs[item.key]
 		cbytes, okC := assembleSegments(fs.clientToServer)
 		sbytes, okS := assembleSegments(fs.serverToClient)
@@ -195,22 +203,28 @@ func makeConnKey(ip1 string, port1 layers.TCPPort, ip2 string, port2 layers.TCPP
 	return connKey{a: b, b: a}
 }
 
-func pass1CollectFlows(pcapPath string, opt Options) (map[connKey]FlowMeta, error) {
-	handle, err := pcap.OpenOffline(pcapPath)
+func pass1CollectFlows(ctx context.Context, pcapPath string, opt Options) (map[connKey]FlowMeta, error) {
+	source, err := capturefile.Open(pcapPath)
 	if err != nil {
 		return nil, err
 	}
-	defer handle.Close()
-
-	source := gopacket.NewPacketSource(handle, handle.LinkType())
+	defer source.Close()
 
 	selected := make(map[connKey]FlowMeta)
-	for packet := range source.Packets() {
-		srcIP, dstIP, srcPort, dstPort, _, syn, payload, ok := parseTCPFromPacketData(packet.Data())
+	for {
+		packet, err := source.Next(ctx)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		srcIP, dstIP, tcp, ok := decodedTCP(packet)
 		if !ok {
 			continue
 		}
 
+		srcPort, dstPort := tcp.SrcPort, tcp.DstPort
 		if srcPort != opt.ServerPort && dstPort != opt.ServerPort {
 			continue
 		}
@@ -219,25 +233,25 @@ func pass1CollectFlows(pcapPath string, opt Options) (map[connKey]FlowMeta, erro
 		var serverIPStr, clientIPStr string
 		var clientPort layers.TCPPort
 		if srcPort == opt.ServerPort {
-			serverIPStr = srcIP.String()
-			clientIPStr = dstIP.String()
+			serverIPStr = srcIP
+			clientIPStr = dstIP
 			clientPort = dstPort
 		} else {
-			serverIPStr = dstIP.String()
-			clientIPStr = srcIP.String()
+			serverIPStr = dstIP
+			clientIPStr = srcIP
 			clientPort = srcPort
 		}
 
-		k := makeConnKey(srcIP.String(), srcPort, dstIP.String(), dstPort)
+		k := makeConnKey(srcIP, srcPort, dstIP, dstPort)
 		meta := selected[k]
-		if !meta.HasSYN && syn {
+		if !meta.HasSYN && tcp.SYN {
 			meta.HasSYN = true
 		}
 		meta.TCPPktCount++
-		if syn {
+		if tcp.SYN {
 			meta.SYNCount++
 		}
-		meta.PayloadBytes += len(payload)
+		meta.PayloadBytes += len(tcp.Payload)
 		if meta.ServerIP == "" {
 			meta.ServerIP = serverIPStr
 			meta.ServerPort = opt.ServerPort
@@ -261,44 +275,49 @@ func pass1CollectFlows(pcapPath string, opt Options) (map[connKey]FlowMeta, erro
 	return out, nil
 }
 
-func pass2CollectSegments(pcapPath string, opt Options, selected map[connKey]FlowMeta) (map[connKey]flowSegs, error) {
-	handle, err := pcap.OpenOffline(pcapPath)
+func pass2CollectSegments(ctx context.Context, pcapPath string, opt Options, selected map[connKey]FlowMeta) (map[connKey]flowSegs, error) {
+	source, err := capturefile.Open(pcapPath)
 	if err != nil {
 		return nil, err
 	}
-	defer handle.Close()
+	defer source.Close()
 
-	source := gopacket.NewPacketSource(handle, handle.LinkType())
 	segs := make(map[connKey]flowSegs, len(selected))
 
-	for packet := range source.Packets() {
-		srcIP, dstIP, srcPort, dstPort, seq, _, payload, ok := parseTCPFromPacketData(packet.Data())
+	for {
+		packet, err := source.Next(ctx)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		srcIP, dstIP, tcp, ok := decodedTCP(packet)
 		if !ok {
 			continue
 		}
+		srcPort, dstPort := tcp.SrcPort, tcp.DstPort
 		if srcPort != opt.ServerPort && dstPort != opt.ServerPort {
 			continue
 		}
-		if len(payload) == 0 {
+		if len(tcp.Payload) == 0 {
 			continue
 		}
 
-		k := makeConnKey(srcIP.String(), srcPort, dstIP.String(), dstPort)
+		k := makeConnKey(srcIP, srcPort, dstIP, dstPort)
 		meta, ok := selected[k]
 		if !ok {
 			continue
 		}
 
 		// Direction based on endpoints.
-		srcIPStr := srcIP.String()
-		dstIPStr := dstIP.String()
 		switch {
-		case srcIPStr == meta.ClientIP && dstIPStr == meta.ServerIP &&
+		case srcIP == meta.ClientIP && dstIP == meta.ServerIP &&
 			srcPort == meta.ClientPort && dstPort == meta.ServerPort:
-			segs[k] = appendSeg(segs[k], false, seq, payload)
-		case srcIPStr == meta.ServerIP && dstIPStr == meta.ClientIP &&
+			segs[k] = appendSeg(segs[k], false, dataSeq(tcp), tcp.Payload)
+		case srcIP == meta.ServerIP && dstIP == meta.ClientIP &&
 			srcPort == meta.ServerPort && dstPort == meta.ClientPort:
-			segs[k] = appendSeg(segs[k], true, seq, payload)
+			segs[k] = appendSeg(segs[k], true, dataSeq(tcp), tcp.Payload)
 		default:
 			// ignore
 		}
@@ -352,48 +371,20 @@ func assembleSegments(segments []tcpSeg) ([]byte, bool) {
 	return out.Bytes(), true
 }
 
-func parseTCPFromPacketData(data []byte) (srcIP, dstIP net.IP, srcPort, dstPort layers.TCPPort, seq uint32, syn bool, payload []byte, ok bool) {
-	if len(data) < 20 {
-		return nil, nil, 0, 0, 0, false, nil, false
+func decodedTCP(packet gopacket.Packet) (string, string, *layers.TCP, bool) {
+	network := packet.NetworkLayer()
+	tcp, ok := packet.TransportLayer().(*layers.TCP)
+	if !ok || network == nil {
+		return "", "", nil, false
 	}
-
-	// LINUX_SLL2 cooked header (20 bytes). Strip if present, or search IPv4 marker.
-	if len(data) >= 22 && (data[20]>>4) == 4 && data[21] == 0 {
-		data = data[20:]
-	} else if len(data) > 40 {
-		if idx := bytes.Index(data[:40], []byte{0x45, 0x00}); idx >= 0 {
-			data = data[idx:]
-		}
-	}
-
-	ver := data[0] >> 4
-	switch ver {
-	case 4:
-		if data[9] != 6 {
-			return nil, nil, 0, 0, 0, false, nil, false
-		}
-		ihl := int(data[0]&0x0f) * 4
-		if ihl < 20 || len(data) < ihl+20 {
-			return nil, nil, 0, 0, 0, false, nil, false
-		}
-		srcIP = net.IPv4(data[12], data[13], data[14], data[15])
-		dstIP = net.IPv4(data[16], data[17], data[18], data[19])
-
-		tcpStart := ihl
-		srcPort = layers.TCPPort(binary.BigEndian.Uint16(data[tcpStart : tcpStart+2]))
-		dstPort = layers.TCPPort(binary.BigEndian.Uint16(data[tcpStart+2 : tcpStart+4]))
-		seq = binary.BigEndian.Uint32(data[tcpStart+4 : tcpStart+8])
-		flags := data[tcpStart+13]
-		syn = (flags & 0x02) != 0
-
-		doff := int((data[tcpStart+12] >> 4) & 0x0f) * 4
-		if doff < 20 || len(data) < tcpStart+doff {
-			return nil, nil, 0, 0, 0, false, nil, false
-		}
-		payload = data[tcpStart+doff:]
-		return srcIP, dstIP, srcPort, dstPort, seq, syn, payload, true
-	default:
-		return nil, nil, 0, 0, 0, false, nil, false
-	}
+	src, dst := network.NetworkFlow().Endpoints()
+	return src.String(), dst.String(), tcp, true
 }
 
+func dataSeq(tcp *layers.TCP) uint32 {
+	// SYN itself occupies one sequence number, including on a SYN with data.
+	if tcp.SYN {
+		return tcp.Seq + 1
+	}
+	return tcp.Seq
+}
