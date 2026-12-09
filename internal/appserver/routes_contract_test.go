@@ -30,7 +30,23 @@ func TestRouteContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != string(want) {
+	if got != routeFixtureLF(string(want)) {
 		t.Fatalf("HTTP routes changed; compare against testdata/http_routes.txt:\n%s", got)
+	}
+}
+
+// Git can check out text fixtures as CRLF on Windows. Only normalize that
+// pair; method, path, order, blank lines and the terminal newline still matter.
+func routeFixtureLF(text string) string { return strings.ReplaceAll(text, "\r\n", "\n") }
+
+func TestRouteFixtureEOL(t *testing.T) {
+	const want = "GET /\nPOST /sample\n"
+	if routeFixtureLF("GET /\r\nPOST /sample\r\n") != want || routeFixtureLF(want) != want {
+		t.Fatal("valid route line endings changed the contract")
+	}
+	for _, different := range []string{"GET /changed\r\nPOST /sample\r\n", "GET /\rPOST /sample\r", "GET /\r\nPOST /sample", "GET /\r\n\r\nPOST /sample\r\n"} {
+		if routeFixtureLF(different) == want {
+			t.Fatalf("accepted non-EOL change: %q", different)
+		}
 	}
 }
