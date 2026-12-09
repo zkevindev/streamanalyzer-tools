@@ -14,7 +14,7 @@ import (
 	"streamanalyzer/internal/diagnostic"
 )
 
-func (s Shell) download(w http.ResponseWriter, r *http.Request) {
+func (s shellHandler) download(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
 	var request struct {
 		ID   string `json:"id"`
@@ -83,7 +83,7 @@ func (s Shell) download(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	target, err := s.SaveFile(filename)
+	target, err := s.SaveFile(r.Context(), filename)
 	switch {
 	case err != nil:
 		http.Error(w, "无法打开保存对话框", http.StatusInternalServerError)

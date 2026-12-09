@@ -25,7 +25,7 @@ func TestWHEPSimulatorNegotiatesAndSeparatesFailureStages(t *testing.T) {
 	for _, mode := range []string{"normal", "ice_timeout", "no_media", "media_stop"} {
 		t.Run(mode, func(t *testing.T) {
 			source := decodeDiagnostic[whep.Status](t, diagnosticRequest(t, app, "POST", api+"/start", 201, []byte(`{"mode":"`+mode+`"}`)))
-			t.Cleanup(func() { app.simulators.whep.Stop() })
+			t.Cleanup(func() { app.services.simulators.WHEP.Stop() })
 			diagnosticRequest(t, app, "POST", source.Endpoint, 415, nil)
 			ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
 			defer cancel()
@@ -180,7 +180,7 @@ func TestWHEPSimulatorSignalingFaultsAndRTPDrop(t *testing.T) {
 	for _, tc := range signalingCases {
 		t.Run(tc.mode, func(t *testing.T) {
 			source := decodeDiagnostic[whep.Status](t, diagnosticRequest(t, app, "POST", api+"/start", 201, []byte(`{"mode":"`+tc.mode+`"}`)))
-			t.Cleanup(func() { app.simulators.whep.Stop() })
+			t.Cleanup(func() { app.services.simulators.WHEP.Stop() })
 			req, err := http.NewRequestWithContext(t.Context(), "POST", app.URL()+source.Endpoint, strings.NewReader("v=0\r\n"))
 			if err != nil {
 				t.Fatal(err)
@@ -206,7 +206,7 @@ func TestWHEPSimulatorSignalingFaultsAndRTPDrop(t *testing.T) {
 
 	t.Run("rtp_drop", func(t *testing.T) {
 		source := decodeDiagnostic[whep.Status](t, diagnosticRequest(t, app, "POST", api+"/start", 201, []byte(`{"mode":"rtp_drop"}`)))
-		t.Cleanup(func() { app.simulators.whep.Stop() })
+		t.Cleanup(func() { app.services.simulators.WHEP.Stop() })
 		ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
 		defer cancel()
 

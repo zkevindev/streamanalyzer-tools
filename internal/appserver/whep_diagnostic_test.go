@@ -20,7 +20,7 @@ func TestWHEPDiagnosticEndToEndWithPlayerProxy(t *testing.T) {
 
 	// 1. Start built-in WHEP simulator in normal mode.
 	source := decodeDiagnostic[whep.Status](t, diagnosticRequest(t, app, "POST", "/api/simulators/whep/start", 201, []byte(`{"mode":"normal"}`)))
-	t.Cleanup(func() { app.simulators.whep.Stop() })
+	t.Cleanup(func() { app.services.simulators.WHEP.Stop() })
 
 	// 2. Start a WHEP diagnostic run with playback enabled.
 	reqBody, _ := json.Marshal(map[string]any{

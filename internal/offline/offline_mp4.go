@@ -1,6 +1,8 @@
 package offline
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,9 +15,18 @@ import (
 func (m *Manager) runMP4(task *models.OfflineTask, taskDir string, summary *models.OfflineSummary) error {
 	ctx := m.taskContext(task.ID)
 	outDir := filepath.Join(taskDir, "mp4")
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return err
 	}
+	complete := false
+	defer func() {
+		if !complete && ctx.Err() != nil {
+			_ = os.RemoveAll(outDir)
+		}
+	}()
 	reportPath := filepath.Join(outDir, "mp4_report.txt")
 	videoPath := filepath.Join(outDir, "video.annexb")
 	audioPath := filepath.Join(outDir, "audio.adts.aac")
@@ -29,16 +40,19 @@ func (m *Manager) runMP4(task *models.OfflineTask, taskDir string, summary *mode
 	if err != nil {
 		return err
 	}
-	err = mp4parse.Run(mp4parse.Config{
+	err = mp4parse.RunWithContext(ctx, mp4parse.Config{
 		InputPath:      task.InputPath,
 		MaxSampleLines: 5000,
 		VideoOut:       videoPath,
 		AudioOut:       audioPath,
 		ReportWriter:   rf,
 	})
-	_ = rf.Close()
+	closeErr := rf.Close()
 	if err != nil && !missingMP4Track(err) {
-		return err
+		return errors.Join(err, closeErr)
+	}
+	if closeErr != nil {
+		return closeErr
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -81,7 +95,10 @@ func (m *Manager) runMP4(task *models.OfflineTask, taskDir string, summary *mode
 	}
 
 	m.setProgressPercent(task.ID, "执行 MP4 深度媒体体检", 88, task.InputSize)
-	samples := buildMP4TimedSamples(task.InputPath, frames, vcodec, profile)
+	samples, err := buildMP4TimedSamples(ctx, task.InputPath, frames, vcodec, profile)
+	if err != nil {
+		return err
+	}
 	hctx := healthContext{
 		Mode:                  models.OfflineModeMP4,
 		IsHEVC:                vcodec == "h265",
@@ -101,11 +118,15 @@ func (m *Manager) runMP4(task *models.OfflineTask, taskDir string, summary *mode
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	summary.Flows = append(summary.Flows, flow)
+	complete = true
 	return nil
 }
 
-func buildMP4TimedSamples(inputPath string, frames []models.OfflineFrameDetail, vcodec string, profile *models.OfflineMediaProfile) []timedSample {
+func buildMP4TimedSamples(ctx context.Context, inputPath string, frames []models.OfflineFrameDetail, vcodec string, profile *models.OfflineMediaProfile) ([]timedSample, error) {
 	isHEVC := vcodec == "h265"
 	hasContainerSeq := profile != nil && profile.Width > 0
 	var inFile *os.File
@@ -119,6 +140,9 @@ func buildMP4TimedSamples(inputPath string, frames []models.OfflineFrameDetail, 
 	samples := make([]timedSample, 0, len(frames))
 	keyChecked := 0
 	for idx, f := range frames {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		isKey := isKeyframe(f.FrameType)
 		s := timedSample{
 			frameIndex:         idx,
@@ -178,7 +202,7 @@ func buildMP4TimedSamples(inputPath string, frames []models.OfflineFrameDetail, 
 		}
 		samples = append(samples, s)
 	}
-	return samples
+	return samples, nil
 }
 
 func missingMP4Track(err error) bool {

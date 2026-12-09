@@ -107,7 +107,7 @@ func TestOfflineMixedCaptureHTTPAndShutdown(t *testing.T) {
 	if err := s.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.offline.ReparseTask(created.ID); err == nil {
+	if _, err := s.services.offline.ReparseTask(created.ID); err == nil {
 		t.Fatal("offline manager accepted work after shutdown")
 	}
 }

@@ -17,10 +17,10 @@ func TestDesktopUpdateRequiresSelectedVersionAndConfirmation(t *testing.T) {
 	const next = "v2.1.0"
 	var attempts atomic.Int32
 	restarted := make(chan struct{}, 1)
-	u := newDesktopUpdates(t.Context(), "v2.0.0", true, func(context.Context) (*desktopRelease, error) {
-		return &desktopRelease{
-			view: updateReleaseView{Version: next, Notes: "<script>plain release notes</script>"},
-			install: func(_ context.Context, progress func(int64, int64)) error {
+	u := newDesktopUpdates(t.Context(), "v2.0.0", true, func(context.Context) (*Release, error) {
+		return &Release{
+			Version: next, Notes: "<script>plain release notes</script>",
+			Install: func(_ context.Context, progress func(int64, int64)) error {
 				progress(7, 7)
 				if attempts.Add(1) == 1 {
 					return errors.New("signature verification failed")
@@ -30,7 +30,7 @@ func TestDesktopUpdateRequiresSelectedVersionAndConfirmation(t *testing.T) {
 		}, nil
 	}, func() { restarted <- struct{}{} })
 	t.Cleanup(u.close)
-	shell := Shell{App: &App{updates: u, updateToken: "test-update-token"}}
+	shell := shellHandler{App: &appState{updates: u, updateToken: "test-update-token"}}
 	request := func(method, path, token, body string, want int) updateView {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))

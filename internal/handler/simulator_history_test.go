@@ -2,18 +2,21 @@ package handler
 
 import (
 	"encoding/json"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+
+	"streamanalyzer/internal/simulator/history"
 )
 
 func TestSimulatorHistoryPersistsAndReturnsSummaries(t *testing.T) {
 	dir := t.TempDir()
 	open := func() *gin.Engine {
 		r := gin.New()
-		RegisterSimulatorHistoryRoutes(r, dir)
+		RegisterSimulatorHistoryRoutes(r, history.NewFileStore(dir))
 		return r
 	}
 	r := open()
@@ -34,7 +37,7 @@ func TestSimulatorHistoryPersistsAndReturnsSummaries(t *testing.T) {
 	}
 	const early = `{"preset":{"version":1,"name":"UDP 源端口","scenario":"rtsp-source_port"},"started_at":"2026-11-20T00:00:00.000Z","passed":true,"detail":"通过","elapsed_ms":95,"evidence":{"udp":{"id":"22222222222222222222222222222222"}}}`
 	const later = `{"preset":{"version":1,"name":"HLS 逾时","scenario":"hls-delay"},"started_at":"2026-11-20T00:10:00.000Z","passed":false,"detail":"读取逾时","elapsed_ms":1000}`
-	var first, again simulatorRunRecord
+	var first, again history.Record
 	call("POST", "", early, 200, &first)
 	call("POST", "", later, 200, nil)
 	call("POST", "", early, 200, &again)
@@ -44,14 +47,46 @@ func TestSimulatorHistoryPersistsAndReturnsSummaries(t *testing.T) {
 	call("POST", "", `{"preset":{"version":2}}`, 400, nil)
 
 	r = open()
-	var stored []simulatorRunRecord
+	var stored []history.Record
 	call("GET", "", "", 200, &stored)
 	if len(stored) != 2 || stored[0].Preset.Name != "HLS 逾时" || stored[1].ID != first.ID || len(stored[1].Evidence) == 0 {
 		t.Fatalf("unexpected stored records: %+v", stored)
 	}
-	var summaries []simulatorRunRecord
+	var summaries []history.Record
 	call("GET", "?summary=1", "", 200, &summaries)
 	if len(summaries) != 2 || summaries[1].ID != first.ID || len(summaries[1].Evidence) != 0 {
 		t.Fatalf("unexpected summary records: %+v", summaries)
+	}
+}
+
+// Injecting a broken store verifies transport errors without permission tricks
+// or touching a real file. In particular, decode failures never reach Save.
+type unavailableHistory struct{ saves int }
+
+func (*unavailableHistory) List(bool) ([]history.Record, error) { return nil, io.ErrClosedPipe }
+func (s *unavailableHistory) Save(r history.Record) (history.Record, error) {
+	s.saves++
+	if r.Detail == "" {
+		return history.Record{}, history.ErrInvalidRecord
+	}
+	return history.Record{}, io.ErrClosedPipe
+}
+func TestSimulatorHistoryTransportErrors(t *testing.T) {
+	r := gin.New()
+	store := &unavailableHistory{}
+	RegisterSimulatorHistoryRoutes(r, store)
+	for _, tc := range []struct {
+		m, body       string
+		status, saves int
+	}{
+		{"GET", "", 500, 0}, {"POST", `{"unknown":1}`, 400, 0}, {"POST", `{}{}`, 400, 0}, {"POST", `{}`, 400, 1}, {"POST", `{"detail":"io error"}`, 500, 2},
+	} {
+		req := httptest.NewRequest(tc.m, "http://127.0.0.1/api/simulators/runs", strings.NewReader(tc.body))
+		req.RemoteAddr = "127.0.0.1:54321"
+		resp := httptest.NewRecorder()
+		r.ServeHTTP(resp, req)
+		if resp.Code != tc.status || store.saves != tc.saves {
+			t.Errorf("%s %q: got status %d / %d calls, want %d / %d", tc.m, tc.body, resp.Code, store.saves, tc.status, tc.saves)
+		}
 	}
 }

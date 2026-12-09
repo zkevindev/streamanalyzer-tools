@@ -3,23 +3,9 @@ package desktop
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 	"time"
-
-	"github.com/egoist/mygo"
 )
-
-func desktopBuildVersion() string {
-	if mygo.IsDev() {
-		return "dev"
-	}
-	return releaseTag(mygo.App.Version())
-}
-
-func releaseTag(version string) string {
-	return "v" + strings.TrimPrefix(version, "v")
-}
 
 type updateReleaseView struct {
 	Version string    `json:"version"`
@@ -37,38 +23,29 @@ type updateView struct {
 	Error    string             `json:"error,omitempty"`
 }
 
-type desktopRelease struct {
-	view    updateReleaseView
-	install func(context.Context, func(int64, int64)) error
-}
-
-type checkDesktopRelease func(context.Context) (*desktopRelease, error)
-
-func checkMyGoUpdate(ctx context.Context) (*desktopRelease, error) {
-	release, err := mygo.Updater.Check(ctx)
-	if err != nil || release == nil {
-		return nil, err
-	}
-	return &desktopRelease{
-		view:    updateReleaseView{Version: releaseTag(release.Version), Notes: release.Notes, Date: release.Date},
-		install: release.Install,
-	}, nil
+// Release is a host-provided update with metadata and its verified installer.
+// The desktop shell owns progress and confirmation but not package validation.
+type Release struct {
+	Version string
+	Notes   string
+	Date    time.Time
+	Install func(context.Context, func(int64, int64)) error
 }
 
 type desktopUpdates struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
-	check    checkDesktopRelease
+	check    func(context.Context) (*Release, error)
 	relaunch func()
 
 	mu      sync.Mutex
 	view    updateView
-	release *desktopRelease
+	release *Release
 	closed  bool
 	done    chan struct{}
 }
 
-func newDesktopUpdates(parent context.Context, version string, enabled bool, check checkDesktopRelease, relaunch func()) *desktopUpdates {
+func newDesktopUpdates(parent context.Context, version string, enabled bool, check func(context.Context) (*Release, error), relaunch func()) *desktopUpdates {
 	ctx, cancel := context.WithCancel(parent)
 	u := &desktopUpdates{
 		ctx: ctx, cancel: cancel, check: check, relaunch: relaunch,
@@ -100,7 +77,7 @@ func (u *desktopUpdates) begin(action, version string) error {
 	case "check":
 		u.release, u.view.Release, u.view.Phase = nil, nil, "checking"
 	case "install":
-		if u.release == nil || version != u.release.view.Version || u.view.Phase != "available" {
+		if u.release == nil || version != u.release.Version || u.view.Phase != "available" {
 			return errors.New("所选版本已变化，请重新检查")
 		}
 		u.view.Phase = "installing"
@@ -114,7 +91,7 @@ func (u *desktopUpdates) begin(action, version string) error {
 	return nil
 }
 
-func (u *desktopUpdates) run(action string, release *desktopRelease, done chan struct{}) {
+func (u *desktopUpdates) run(action string, release *Release, done chan struct{}) {
 	var relaunch bool
 	switch action {
 	case "check":
@@ -128,12 +105,15 @@ func (u *desktopUpdates) run(action string, release *desktopRelease, done chan s
 			u.view.Phase, u.view.Error = "error", err.Error()
 		case found == nil:
 			u.view.Phase = "current"
+		case found.Install == nil || found.Version == "":
+			u.view.Phase, u.view.Error = "error", "更新元数据无效"
 		default:
-			u.release, u.view.Release, u.view.Phase = found, &found.view, "available"
+			u.release, u.view.Phase = found, "available"
+			u.view.Release = &updateReleaseView{Version: found.Version, Notes: found.Notes, Date: found.Date}
 		}
 	case "install":
 		ctx, cancel := context.WithTimeout(u.ctx, 15*time.Minute)
-		err := release.install(ctx, func(received, total int64) {
+		err := release.Install(ctx, func(received, total int64) {
 			u.mu.Lock()
 			u.view.Received, u.view.Total = received, total
 			u.mu.Unlock()

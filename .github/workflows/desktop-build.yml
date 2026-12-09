@@ -70,10 +70,16 @@ jobs:
         run: |
           npm --prefix frontend ci
           npm --prefix frontend run build
-      - name: Verify desktop and offline capture
+      - name: Verify desktop boundaries and compatible routes
+        shell: bash
         run: |
-          go test ./internal/desktop ./internal/capturefile ./internal/pcaprtmp ./internal/offline
-          go test ./internal/appserver -run '^TestOfflineMixedCaptureHTTPAndShutdown$'
+          packages="$(go list -deps ./cmd/server ./internal/desktop)"
+          if grep -Eq '^github\.com/egoist/mygo($|/)' <<< "$packages"; then
+            echo "::error::MyGo escaped the native desktop host"
+            exit 1
+          fi
+          go test ./cmd/server ./internal/desktop ./internal/mygodesktop ./internal/capturefile ./internal/pcaprtmp ./internal/mp4parse ./internal/offline ./internal/simulator/history
+          go test ./internal/appserver -run 'TestRouteContract|TestOfflineMixedCaptureHTTPAndShutdown|TestSimulatorHistoryRestartHTTP'
       - name: Verify the CGO-free macOS Keychain backend
         if: matrix.platform == 'darwin'
         shell: bash

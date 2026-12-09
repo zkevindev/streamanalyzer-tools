@@ -44,7 +44,7 @@ func TestDesktopModelSettingsApplyWithoutRestart(t *testing.T) {
 	t.Cleanup(func() {
 		_ = server.Shutdown(context.Background())
 	})
-	shell := Shell{App: &App{server: server, modelSettings: settings, modelSettingsToken: "test-shell-only"}}
+	shell := shellHandler{App: &appState{server: server, modelSettings: settings, modelSettingsToken: "test-shell-only"}}
 
 	const key = "settings-fixture-key"
 	const input = `{"provider":"deepseek","base_url":"https://api.deepseek.com","model":"deepseek-flash","api_key":"` + key + `"}`
@@ -214,7 +214,7 @@ func TestDesktopModelConnectionTestsDraftWithoutSaving(t *testing.T) {
 		t.Fatal(err)
 	}
 	const token = "test-shell-only"
-	shell := Shell{App: &App{modelSettings: settings, modelSettingsToken: token}}
+	shell := shellHandler{App: &appState{modelSettings: settings, modelSettingsToken: token}}
 
 	for _, test := range []struct {
 		name, method, token, target, key string

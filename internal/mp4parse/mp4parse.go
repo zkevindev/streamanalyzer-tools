@@ -2,6 +2,7 @@
 package mp4parse
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -24,13 +25,23 @@ type Config struct {
 
 // Run 执行与 parse_mp4 示例相同的流程（报告 + 可选导出）。
 func Run(cfg Config) error {
+	return RunWithContext(context.Background(), cfg)
+}
+
+// RunWithContext stops reading or writing new samples once its job is canceled.
+func RunWithContext(ctx context.Context, cfg Config) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	if strings.TrimSpace(cfg.InputPath) == "" {
 		return fmt.Errorf("input path empty")
 	}
-	w := cfg.ReportWriter
-	if w == nil {
-		w = io.Discard
+	destination := cfg.ReportWriter
+	if destination == nil {
+		destination = io.Discard
 	}
+	w := &reportWriter{destination: destination}
 	maxN := cfg.MaxSampleLines // 0 = 打印全部样例行（与 -n 0 一致）
 
 	f, err := os.Open(cfg.InputPath)
@@ -39,7 +50,7 @@ func Run(cfg Config) error {
 	}
 	defer f.Close()
 
-	r := bufseekio.NewReadSeeker(f, 128*1024, 4)
+	r := contextReadSeeker{ctx: ctx, source: bufseekio.NewReadSeeker(f, 128*1024, 4)}
 
 	var trakRoots []mp4.BoxInfo
 	_, err = mp4.ReadBoxStructure(r, func(h *mp4.ReadHandle) (interface{}, error) {
@@ -100,18 +111,62 @@ func Run(cfg Config) error {
 		}
 		hType, isVideo := trackHandlerAndVideo(r, &trakRoots[ti])
 		syncSet, _ := loadStss(r, &trakRoots[ti])
-		printTrackSamples(w, ti+1, hType, isVideo, tr, syncSet, maxN)
+		if err := printTrackSamples(ctx, w, ti+1, hType, isVideo, tr, syncSet, maxN); err != nil {
+			return err
+		}
 	}
 
+	if w.err != nil {
+		return fmt.Errorf("write report: %w", w.err)
+	}
 	if strings.TrimSpace(cfg.VideoOut) != "" || strings.TrimSpace(cfg.AudioOut) != "" {
 		if _, err := r.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
-		if err := dumpStreams(r, info, trakRoots, strings.TrimSpace(cfg.VideoOut), strings.TrimSpace(cfg.AudioOut)); err != nil {
+		if err := dumpStreams(ctx, r, info, trakRoots, strings.TrimSpace(cfg.VideoOut), strings.TrimSpace(cfg.AudioOut)); err != nil {
 			return fmt.Errorf("export: %w", err)
 		}
 	}
-	return nil
+	return ctx.Err()
+}
+
+// Collect report errors even in helpers that use fmt.Fprint for formatting.
+type reportWriter struct {
+	destination io.Writer
+	err         error
+}
+
+func (w *reportWriter) Write(p []byte) (int, error) {
+	if w.err != nil {
+		return 0, w.err
+	}
+	n, err := w.destination.Write(p)
+	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
+	w.err = err
+	return n, err
+}
+
+// Wrap the buffered reader so even cache hits and third-party MP4 scanning
+// observe cancellation rather than waiting until a track has finished.
+type contextReadSeeker struct {
+	ctx    context.Context
+	source io.ReadSeeker
+}
+
+func (r contextReadSeeker) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.source.Read(p)
+}
+
+func (r contextReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.source.Seek(offset, whence)
 }
 
 func navigate(h *mp4.ReadHandle) (interface{}, error) {
@@ -215,12 +270,12 @@ func loadStss(r io.ReadSeeker, trak *mp4.BoxInfo) (map[int]bool, error) {
 	return out, nil
 }
 
-func printTrackSamples(w io.Writer, trackIdx int, handler string, isVideo bool, tr *mp4.Track, sync map[int]bool, maxN int) {
+func printTrackSamples(ctx context.Context, w io.Writer, trackIdx int, handler string, isVideo bool, tr *mp4.Track, sync map[int]bool, maxN int) error {
 	fmt.Fprintf(w, "\n--- track #%d handler=%s timescale=%d samples=%d ---\n",
 		trackIdx, handler, tr.Timescale, len(tr.Samples))
 	if tr.Timescale == 0 {
 		fmt.Fprintln(w, "(timescale=0，跳过)")
-		return
+		return ctx.Err()
 	}
 
 	var dts int64
@@ -233,6 +288,9 @@ func printTrackSamples(w io.Writer, trackIdx int, handler string, isVideo bool, 
 	fmt.Fprintln(w, "------------  ----------  ----------  ----------  ----------  -------  -----")
 
 	for i := 0; i < lim; i++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		s := tr.Samples[i]
 		pts := dts + s.CompositionTimeOffset
 		idx1 := i + 1
@@ -251,6 +309,7 @@ func printTrackSamples(w io.Writer, trackIdx int, handler string, isVideo bool, 
 	if maxN > 0 && len(tr.Samples) > lim {
 		fmt.Fprintf(w, "... 省略 %d 条（使用 -n 0 可打印全部）\n", len(tr.Samples)-lim)
 	}
+	return ctx.Err()
 }
 
 func frameLabel(isVideo bool, sampleIndex1 int, sync map[int]bool) string {
@@ -268,9 +327,12 @@ func frameLabel(isVideo bool, sampleIndex1 int, sync map[int]bool) string {
 
 // 从 mdat 按 stco/stsc/stsz 顺序导出，与 parse_flv 对齐：视频 Annex-B（H.264 avc1 / H.265 hvc1·hev1），音频 ADTS AAC。
 
-func dumpStreams(r io.ReadSeeker, info *mp4.ProbeInfo, trakRoots []mp4.BoxInfo, videoPath, audioPath string) error {
+func dumpStreams(ctx context.Context, r io.ReadSeeker, info *mp4.ProbeInfo, trakRoots []mp4.BoxInfo, videoPath, audioPath string) error {
 	var wroteVideo, wroteAudio bool
 	for ti, tr := range info.Tracks {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if ti >= len(trakRoots) {
 			break
 		}
@@ -292,7 +354,7 @@ func dumpStreams(r io.ReadSeeker, info *mp4.ProbeInfo, trakRoots []mp4.BoxInfo, 
 			if err != nil {
 				return fmt.Errorf("创建视频输出: %w", err)
 			}
-			if err := writeLengthPrefixedNALAnnexB(r, tr, ve.naluLen, f, ve.paramAnnexB, syncSet); err != nil {
+			if err := writeLengthPrefixedNALAnnexB(ctx, r, tr, ve.naluLen, f, ve.paramAnnexB, syncSet); err != nil {
 				_ = f.Close()
 				return err
 			}
@@ -320,7 +382,7 @@ func dumpStreams(r io.ReadSeeker, info *mp4.ProbeInfo, trakRoots []mp4.BoxInfo, 
 			if err != nil {
 				return fmt.Errorf("创建音频输出: %w", err)
 			}
-			if err := writeAACTrackADTS(r, tr, asc, f); err != nil {
+			if err := writeAACTrackADTS(ctx, r, tr, asc, f); err != nil {
 				_ = f.Close()
 				return err
 			}
@@ -329,6 +391,9 @@ func dumpStreams(r io.ReadSeeker, info *mp4.ProbeInfo, trakRoots []mp4.BoxInfo, 
 			}
 			wroteAudio = true
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if videoPath != "" && !wroteVideo {
 		return fmt.Errorf("-video: 未找到视频轨(vide)")
@@ -505,7 +570,7 @@ func ascFromEsds(e *mp4.Esds) []byte {
 }
 
 // paramAnnexB 为 avcC/hvcC 解析出的参数集 Annex B。在 sample 1 之前写一次（流头即 SPS，便于探测），并在每个 stss 同步点（I 帧）前再写一次。
-func writeLengthPrefixedNALAnnexB(r io.ReadSeeker, tr *mp4.Track, naluLenSize int, w io.Writer, paramAnnexB []byte, sync map[int]bool) error {
+func writeLengthPrefixedNALAnnexB(ctx context.Context, r io.ReadSeeker, tr *mp4.Track, naluLenSize int, w io.Writer, paramAnnexB []byte, sync map[int]bool) error {
 	if naluLenSize < 1 || naluLenSize > 4 {
 		naluLenSize = 4
 	}
@@ -519,6 +584,9 @@ func writeLengthPrefixedNALAnnexB(r io.ReadSeeker, tr *mp4.Track, naluLenSize in
 		end := si + int(chunk.SamplesPerChunk)
 		off := chunk.DataOffset
 		for si < end && si < len(tr.Samples) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			s := tr.Samples[si]
 			si++
 			sampleIdx++
@@ -552,7 +620,7 @@ func writeLengthPrefixedNALAnnexB(r io.ReadSeeker, tr *mp4.Track, naluLenSize in
 	return nil
 }
 
-func writeAACTrackADTS(r io.ReadSeeker, tr *mp4.Track, asc []byte, w io.Writer) error {
+func writeAACTrackADTS(ctx context.Context, r io.ReadSeeker, tr *mp4.Track, asc []byte, w io.Writer) error {
 	buf := make([]byte, 16*1024)
 	var si int
 	sampleIdx := 0
@@ -560,6 +628,9 @@ func writeAACTrackADTS(r io.ReadSeeker, tr *mp4.Track, asc []byte, w io.Writer) 
 		end := si + int(chunk.SamplesPerChunk)
 		off := chunk.DataOffset
 		for si < end && si < len(tr.Samples) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			s := tr.Samples[si]
 			si++
 			sampleIdx++
