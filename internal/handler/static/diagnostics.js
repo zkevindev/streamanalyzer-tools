@@ -2512,6 +2512,49 @@ function renderExplanation(result) {
     if (hypotheses.childElementCount) content.append(hypotheses);
 }
 
+function renderHLSFocus(detail) {
+    const host = node('hls-focus');
+    const raw = node('hls-raw');
+    const evidence = node('report-evidence');
+    const focused = detail.report?.manifest.protocol === 'hls';
+    host.hidden = raw.hidden = !focused;
+    if (!focused) {
+        if (evidence.parentElement === raw) raw.after(evidence);
+        return;
+    }
+    if (evidence.parentElement !== raw) raw.append(evidence);
+    const related = node('hls-related');
+    if (host.dataset.run !== detail.id) {
+        raw.open = related.open = false;
+        host.dataset.run = detail.id;
+    }
+    const focus = detail.report.hls_focus;
+    const item = focus?.primary;
+    host.dataset.state = item?.state || 'limited';
+    const labels = {problem: '优先排查', limited: '证据不足', observed: '本次已验证'};
+    node('hls-focus-label').textContent = (focus?.mode_label || 'HLS') + ' · ' + labels[host.dataset.state];
+    node('hls-focus-title').textContent = item?.title || '旧报告未记录直播或点播窗口';
+    node('hls-focus-evidence').textContent = item?.evidence || '已有规则、请求和原始分片仍可在完整证据中查看。';
+    node('hls-focus-next').textContent = item?.next || '重新导入原始证据包，即可按直播或点播重新归纳。';
+    node('hls-focus-scope').textContent = focus?.scope || '';
+    const links = node('hls-focus-links');
+    links.replaceChildren(...(item?.finding_ids || []).map(id => {
+        const link = element('a', '查看证据 ' + id);
+        link.href = '#' + encodeURIComponent(id);
+        link.addEventListener('click', event => { event.preventDefault(); showFinding(id); });
+        return link;
+    }));
+    links.hidden = !links.childElementCount;
+    const other = focus?.other || [];
+    related.hidden = other.length === 0;
+    node('hls-related-summary').textContent = '其他排查方向（' + other.length + '）';
+    node('hls-related-list').replaceChildren(...other.map(row => {
+        const li = element('li', '');
+        li.append(element('strong', row.title), element('p', row.evidence), element('p', '下一步：' + row.next));
+        return li;
+    }));
+}
+
 function renderDetail(detail) {
     const protocol = detail.report?.manifest.protocol || detail.protocol || 'http-flv';
     const mode = detail.mode === 'replay' ? '复盘结果' : '采样结果';
@@ -2525,6 +2568,7 @@ function renderDetail(detail) {
     node('protect-run').textContent = protectedRun ? '取消重要证据保护' : '保护当前证据';
     node('delete-run').hidden = protectedRun || currentStatus === 'running';
     node('report').hidden = !detail.report;
+    renderHLSFocus(detail);
     node('compare-report').hidden = !detail.report;
     node('share-report').hidden = !detail.report;
     node('analyze-content-quality').hidden = !detail.report;

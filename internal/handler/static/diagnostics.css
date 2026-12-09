@@ -889,3 +889,25 @@ td:not(:first-child) { font-family: var(--font-data); }
     .capture-options select { width: 100%; }
     .capture-options > div, .evidence-upload button { width: 100%; }
 }
+
+/* HLS starts with a single evidence-backed answer; the full workbench is
+   retained behind the disclosure, including evidence downloads. */
+.hls-focus {
+    border-inline-start: .25rem solid var(--accent);
+    background: var(--surface-inset);
+    padding: 1rem 1.25rem;
+    margin-block: 1rem;
+    border-radius: var(--radius);
+}
+.hls-focus[data-state="problem"] { border-inline-start-color: var(--warn); }
+.hls-focus[data-state="limited"] { border-inline-start-color: var(--muted); }
+.hls-focus > h3 { font-size: clamp(1.16rem, 2vw, 1.4rem); margin-block: .3rem .55rem; }
+.hls-focus > p + p { margin-block-start: .45rem; }
+.hls-focus .tool-row { margin-block: .55rem; }
+.hls-focus .tool-row a { color: var(--accent); text-decoration: underline; text-underline-offset: .18em; }
+.hls-focus .timing-note { margin-block-start: .65rem; }
+.hls-focus-label { font-weight: 600; color: var(--text-secondary); margin-block-start: 0; }
+.hls-focus p:last-child { margin-block-end: 0; }
+.hls-focus li { margin-block: .75rem; }
+.result .panel-body:has(#report[hidden]) #hls-focus { display: none; }
+#hls-raw > summary, #hls-related > summary { cursor: pointer; }

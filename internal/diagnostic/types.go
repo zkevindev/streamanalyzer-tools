@@ -221,6 +221,7 @@ type Report struct {
 	ContentQuality         *ContentQualityReport   `json:"content_quality,omitempty"`
 	Throughput             *ThroughputReport       `json:"throughput,omitempty"`
 	RTMPControl            *RTMPControlReport      `json:"rtmp_control,omitempty"`
+	HLSFocus               *HLSFocus               `json:"hls_focus,omitempty"`
 	HLSABR                 *HLSABRReport           `json:"hls_abr,omitempty"`
 	RTSPPackets            *RTSPPacketReport       `json:"rtsp_packets,omitempty"`
 	modelScope             string

@@ -81,7 +81,7 @@ func replayHLS(dir string, manifest Manifest) (Report, error) {
 
 	replay := hlsReplay{
 		report: Report{
-			RuleVersion: "hls/3", Manifest: manifest, HLS: &HLSMetrics{}, Findings: []Finding{},
+			RuleVersion: "hls/3", Manifest: manifest, HLS: &HLSMetrics{}, HLSFocus: &HLSFocus{Window: HLSWindow{Mode: "unknown"}}, Findings: []Finding{},
 			Metrics: Metrics{MediaTimingUnit: "segment"},
 		},
 		seenFindings: make(map[string]bool), tracks: make(map[string]*hlsReplayTrack), inits: make(map[int]hlsReplayInit),
@@ -304,6 +304,9 @@ func (r *hlsReplay) observe(id int, row hlsRecord, body []byte, entry *zip.File)
 	if track.seenSegments[segment.Sequence] {
 		return hlsInvalid("HLS 请求记录重复引用同一个媒体序号")
 	}
+	if row.Rendition == hlsMain && (row.Kind == hlsGap || row.Result != "ok") {
+		r.report.HLSFocus.Window.unavailable(track.playlist, index, row.Kind)
+	}
 	track.seenSegments[segment.Sequence] = true
 	return r.observeSegment(track, row, event, body, segment)
 }
@@ -339,6 +342,9 @@ func (r *hlsReplay) observePlaylist(track *hlsReplayTrack, id int, row hlsRecord
 			return hlsInvalid("HLS 选中变体带宽记录不一致")
 		}
 		return nil
+	}
+	if row.Rendition == hlsMain {
+		r.report.HLSFocus.Window.observe(playlist)
 	}
 	track.playlist, track.playlistID = playlist, id
 	if len(playlist.Segments) == 0 {
@@ -526,5 +532,6 @@ func (r *hlsReplay) finish() Report {
 		r.report.Findings[i].ID = fmt.Sprintf("F%03d", i+1)
 	}
 	enrichFindings(&r.report)
+	refreshHLSFocus(&r.report)
 	return r.report
 }
