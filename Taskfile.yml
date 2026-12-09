@@ -1,5 +1,8 @@
 version: '3'
 
+env:
+  CGO_ENABLED: '0'
+
 tasks:
   build:
     desc: Build a MyGo desktop package for the current platform
@@ -12,11 +15,6 @@ tasks:
       - npm --prefix frontend run build
 
   build:darwin:
-    env:
-      CGO_ENABLED: '1'
-      CGO_CFLAGS: '-mmacosx-version-min=12.0'
-      CGO_LDFLAGS: '-mmacosx-version-min=12.0'
-      MACOSX_DEPLOYMENT_TARGET: '12.0'
     cmds:
       - go tool mygo build
 

@@ -2,11 +2,13 @@ package appserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"sync"
+	"time"
 
 	"streamanalyzer/internal/diagnostic"
 	"streamanalyzer/internal/handler"
@@ -55,20 +57,23 @@ type Server struct {
 	httpServer  *http.Server
 	diagnostics *diagnostic.Service
 	simulators  *simulators
+	offline     *offline.Manager
+	closing     chan struct{}
 	addr        string
 	close       sync.Once
 	closeErr    error
 }
 
-func newEngine(cfg *Config, model diagnostic.Explainer, sim *simulators) (*gin.Engine, *diagnostic.Service, error) {
+func newServer(cfg *Config, model diagnostic.Explainer) (*Server, error) {
+	sim := &simulators{}
 	ApplyDefaults(cfg)
 	if err := ValidateConfig(cfg); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	diagnostics, err := diagnostic.OpenWithCaptureLimit(cfg.Server.DataDir, model, int64(*cfg.Server.MaxDumpMB)<<20)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	offlineMgr := offline.NewManager(cfg.Server.DataDir)
@@ -82,7 +87,7 @@ func newEngine(cfg *Config, model diagnostic.Explainer, sim *simulators) (*gin.E
 	handler.RegisterSimulatorHistoryRoutes(r, cfg.Server.DataDir)
 	handler.RegisterSimulatorRoutes(r, &sim.gb28181, &sim.onvif, &sim.sip, &sim.hls, &sim.gbPlatform, &sim.media, &sim.rtmp, &sim.whep, &sim.pusher)
 	handler.RegisterRTSPSimulatorRoutes(r, &sim.rtsp)
-	return r, diagnostics, nil
+	return &Server{httpServer: &http.Server{Handler: r}, diagnostics: diagnostics, offline: offlineMgr, simulators: sim, closing: make(chan struct{})}, nil
 }
 
 func Run(addr string, cfg *Config) error {
@@ -90,16 +95,14 @@ func Run(addr string, cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	sim := &simulators{}
-	engine, diagnostics, err := newEngine(cfg, model, sim)
+	s, err := newServer(cfg, model)
 	if err != nil {
 		return err
 	}
-	defer diagnostics.Close()
-	defer sim.Close()
-
+	defer s.Shutdown(context.Background())
+	s.httpServer.Addr = addr
 	log.Printf("Server starting on %s", addr)
-	return engine.Run(addr)
+	return s.httpServer.ListenAndServe()
 }
 
 func Start(ctx context.Context, addr string, cfg *Config) (*Server, error) {
@@ -111,29 +114,27 @@ func Start(ctx context.Context, addr string, cfg *Config) (*Server, error) {
 }
 
 func StartWithModel(ctx context.Context, addr string, cfg *Config, model diagnostic.Explainer) (*Server, error) {
-	sim := &simulators{}
-	engine, diagnostics, err := newEngine(cfg, model, sim)
+	s, err := newServer(cfg, model)
 	if err != nil {
 		return nil, err
 	}
-
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		diagnostics.Close()
+		_ = s.Shutdown(context.Background())
 		return nil, err
 	}
-
-	s := &Server{
-		httpServer:  &http.Server{Handler: engine},
-		diagnostics: diagnostics,
-		simulators:  sim,
-		addr:        ln.Addr().String(),
+	s.addr = ln.Addr().String()
+	if ctx.Done() != nil {
+		go func() {
+			select {
+			case <-ctx.Done():
+				shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = s.Shutdown(shutdownCtx)
+			case <-s.closing:
+			}
+		}()
 	}
-
-	go func() {
-		<-ctx.Done()
-		_ = s.Shutdown(context.Background())
-	}()
 
 	go func() {
 		log.Printf("Server starting on %s", s.addr)
@@ -165,10 +166,15 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	s.close.Do(func() {
+		close(s.closing)
 		s.diagnostics.StopFLVReplays()
-		s.closeErr = s.httpServer.Shutdown(ctx)
+		httpErr := s.httpServer.Shutdown(ctx)
+		if httpErr != nil {
+			_ = s.httpServer.Close()
+		}
+		offlineErr := s.offline.Close(ctx)
 		s.simulators.Close()
-		_ = s.diagnostics.Close()
+		s.closeErr = errors.Join(httpErr, offlineErr, s.diagnostics.Close())
 	})
 	return s.closeErr
 }

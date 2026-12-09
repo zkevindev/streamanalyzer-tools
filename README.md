@@ -18,14 +18,14 @@
 
 ### 环境要求
 
-- **Go 1.27.3+**（离线 PCAP 解析不再依赖 `libpcap`；macOS 桌面用 CGO 访问钥匙串）
+- **Go 1.27.3+**（桌面端可用 `CGO_ENABLED=0` 构建；离线 PCAP 解析无需 `libpcap`）
 - **前端开发**：Node.js 与 npm。全站表现层使用 BoardUI（React + Tailwind CSS v4），覆盖导航、表单、表格、统计卡、进度与主要时序图表；源码位于 `frontend/src`。修改后运行 `npm --prefix frontend ci` 和 `npm --prefix frontend run build`，产物内嵌到 Go 静态资源，不依赖外部 CDN。
 - **可选依赖**：本地安装 `ffmpeg` / `ffprobe`（放在程序同级目录、加入 `PATH`、通过 Homebrew / MacPorts 安装，或在排障工作台「FFmpeg 工具设置」中指定路径），用于卡顿片段与截图提取、源内容黑帧/冻结/静音检测、G.711 转码预览、离线无损切片及模拟器本地视频推流
 
 ### 启动 Web 服务
 
 ```bash
-go build -o bin/server ./cmd/server
+CGO_ENABLED=0 go build -o bin/server ./cmd/server
 ./bin/server -config config.yaml
 ```
 
@@ -65,20 +65,18 @@ go build -o bin/server ./cmd/server
 
 ### 开发运行
 
-需要 Go 1.27.3 和 Node.js 24。Linux 需要 GTK 3 和 WebKitGTK 4.1；Windows 需要 WebView2。macOS 请安装 Xcode Command Line Tools，并使用 CGO，以保留系统钥匙串支持。
+需要 Go 1.27.3 和 Node.js 24。Linux 需要 GTK 3 和 WebKitGTK 4.1；Windows 需要 WebView2。macOS 的模型配置继续存入系统登录钥匙串，不需要 CGO。制作和签署 macOS 安装包仍须在 macOS 上运行。
 
 ```bash
 npm --prefix frontend ci
 npm --prefix frontend run build
-go run ./cmd/desktop
-# macOS 显式启用钥匙串支持：CGO_ENABLED=1 go run ./cmd/desktop
+CGO_ENABLED=0 go run ./cmd/desktop
 ```
 
 ### 打包与发布
 
 ```bash
-go tool mygo build
-# macOS: CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=12.0 go tool mygo build
+CGO_ENABLED=0 go tool mygo build
 ```
 
 产物位于 `build/bin/<平台>-<架构>/`。GitHub Actions 原生构建 macOS（arm64 / amd64）、Windows（amd64）和 Linux（amd64）；正式版维持旧客户端识别的升级包名称，并发布新平台安装包。

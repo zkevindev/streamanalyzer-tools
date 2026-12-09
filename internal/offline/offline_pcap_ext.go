@@ -13,11 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
-	"github.com/google/gopacket/pcapgo"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
+	"streamanalyzer/internal/capturefile"
 
 	"streamanalyzer/internal/codec"
 	"streamanalyzer/internal/models"
@@ -72,34 +71,11 @@ type tcpSeg struct {
 // 4. TCP RTSP control signaling & RTSP-over-TCP interleaved RTP/RTCP ($ frames)
 // 5. UDP / TCP SIP & GB28181 signaling + SDP / MANSCDP XML transcripts
 func (m *Manager) extractExtendedPCAPFlows(ctx context.Context, task *models.OfflineTask, taskDir string, nextFlowID int) ([]models.OfflineFlowResult, error) {
-	f, err := os.Open(task.InputPath)
+	source, err := capturefile.Open(task.InputPath)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-
-	var head [4]byte
-	if _, err := io.ReadFull(f, head[:]); err != nil {
-		return nil, err
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return nil, err
-	}
-
-	var src *gopacket.PacketSource
-	if head == [4]byte{0x0a, 0x0d, 0x0d, 0x0a} {
-		ng, err := pcapgo.NewNgReader(f, pcapgo.DefaultNgReaderOptions)
-		if err != nil {
-			return nil, err
-		}
-		src = gopacket.NewPacketSource(ng, ng.LinkType())
-	} else {
-		r, err := pcapgo.NewReader(f)
-		if err != nil {
-			return nil, err
-		}
-		src = gopacket.NewPacketSource(r, r.LinkType())
-	}
+	defer source.Close()
 
 	rtpFlows := map[rtpFlowKey]*rtpFlowAccum{}
 	rtcpBySSRC := map[uint32]struct {
@@ -111,9 +87,13 @@ func (m *Manager) extractExtendedPCAPFlows(ctx context.Context, task *models.Off
 	var udpSIP []sipDatagram
 	tcpSegs := map[tcpStreamKey][]tcpSeg{}
 
-	for pkt := range src.Packets() {
-		if ctx != nil && ctx.Err() != nil {
-			return nil, ctx.Err()
+	for {
+		pkt, err := source.Next(ctx)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
 		}
 		netLayer := pkt.NetworkLayer()
 		if netLayer == nil {

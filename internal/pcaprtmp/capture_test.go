@@ -52,7 +52,7 @@ func TestOfflineCaptureTCPReassembly(t *testing.T) {
 				{server, client, 1935, 5000, 300, false, "reply"},
 			} {
 				ethernet := &layers.Ethernet{SrcMAC: net.HardwareAddr{2, 0, 0, 0, 0, 1}, DstMAC: net.HardwareAddr{2, 0, 0, 0, 0, 2}, EthernetType: layers.EthernetTypeIPv4}
-				ip := &layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolTCP, SrcIP: packet.from, DstIP: packet.to}
+				ip := &layers.IPv4{Version: 4, TOS: 0xb8, TTL: 64, Protocol: layers.IPProtocolTCP, SrcIP: packet.from, DstIP: packet.to}
 				tcp := &layers.TCP{SrcPort: packet.src, DstPort: packet.dst, Seq: packet.seq, SYN: packet.syn}
 				if err := tcp.SetNetworkLayerForChecksum(ip); err != nil {
 					t.Fatal(err)

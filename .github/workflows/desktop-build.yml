@@ -2,6 +2,9 @@ name: Build desktop apps
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - main
   push:
     branches:
       - main
@@ -41,23 +44,18 @@ jobs:
           - platform: windows
             arch: amd64
             runner: windows-latest
-            cgo: '0'
           - platform: darwin
             arch: arm64
             runner: macos-15
-            cgo: '1'
           - platform: darwin
             arch: amd64
             runner: macos-15-intel
-            cgo: '1'
           - platform: linux
             arch: amd64
             runner: ubuntu-24.04
-            cgo: '0'
     env:
       STREAMANALYZER_BUILD_VERSION: ${{ needs.version.outputs.number }}
-      CGO_ENABLED: ${{ matrix.cgo }}
-      MACOSX_DEPLOYMENT_TARGET: '12.0'
+      CGO_ENABLED: '0'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -72,8 +70,38 @@ jobs:
         run: |
           npm --prefix frontend ci
           npm --prefix frontend run build
-      - name: Verify desktop and PCAP readers
-        run: go test ./internal/desktop ./internal/pcaprtmp ./internal/offline
+      - name: Verify desktop and offline capture
+        run: |
+          go test ./internal/desktop ./internal/capturefile ./internal/pcaprtmp ./internal/offline
+          go test ./internal/appserver -run '^TestOfflineMixedCaptureHTTPAndShutdown$'
+      - name: Verify the CGO-free macOS Keychain backend
+        if: matrix.platform == 'darwin'
+        shell: bash
+        run: |
+          keychain="$RUNNER_TEMP/streamanalyzer-test.keychain-db"
+          password="$(openssl rand -hex 32)"
+          # This is a disposable GitHub runner and the test uses synthetic data.
+          unquote() { sed -E 's/^[[:space:]]*"([^"]*)"[[:space:]]*$/\1/'; }
+          original_default="$(security default-keychain -d user | unquote)"
+          original_keychains=()
+          while IFS= read -r path; do
+            original_keychains+=("$path")
+          done < <(security list-keychains -d user | unquote)
+          cleanup() {
+            security delete-keychain "$keychain" || true
+            if (( ${#original_keychains[@]} )); then
+              security list-keychains -d user -s "${original_keychains[@]}"
+            fi
+            if [[ -n "$original_default" ]]; then
+              security default-keychain -d user -s "$original_default"
+            fi
+          }
+          trap cleanup EXIT
+          security create-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          STREAMANALYZER_TEST_KEYCHAIN=1 go test -timeout=60s -count=1 ./internal/desktop -run '^TestDarwinModelCredentialStore$'
       - name: Build desktop packages
         shell: bash
         env:
