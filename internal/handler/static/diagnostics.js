@@ -2569,6 +2569,7 @@ function renderDetail(detail) {
     node('delete-run').hidden = protectedRun || currentStatus === 'running';
     node('report').hidden = !detail.report;
     renderHLSFocus(detail);
+    renderHLSPlayback(detail);
     node('compare-report').hidden = !detail.report;
     node('share-report').hidden = !detail.report;
     node('analyze-content-quality').hidden = !detail.report;

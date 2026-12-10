@@ -1,6 +1,8 @@
-hls.js 1.7.4 — unmodified dist/hls.min.js from the hls.js npm release
-
-https://github.com/video-dev/hls.js/tree/v1.7.4
+hls.js 1.7.5 — unmodified dist/hls.min.js from the official npm release
+https://github.com/video-dev/hls.js/releases/tag/v1.7.5
+https://registry.npmjs.org/hls.js/-/hls.js-1.7.5.tgz
+npm SRI: sha512-QeE7+eC4fQ5LoeUbfg86tf6M5Nr9LMPMtRCRN42SsKM7AAKGjNULFFlWfKlNZDtBbFBmwQ8VM/pKIcx7TvNE5g==
+dist/hls.min.js SHA-256: 99a4302fc2142d36c221ab34a88a0804efe1f4670b4420da8e2a712f4f77d85a
 
 Copyright (c) 2017 Dailymotion (http://www.dailymotion.com)
 

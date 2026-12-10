@@ -12,7 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,7 +92,7 @@ func (s *Service) SavePlayerRecording(id, token string, record PlayerRecording) 
 	if err != nil {
 		return nil, err
 	}
-	if record.Revision < 1 || record.Source != session.Source() {
+	if (record.HLSPlayback != nil && run.Protocol != ProtocolHLS) || record.Revision < 1 || record.Source != session.Source() {
 		return nil, fmt.Errorf("%w: 播放器记录的会话或版本无效", ErrInvalid)
 	}
 	if err := validatePlayerRecording(record, run.CreatedAt); err != nil {
@@ -122,7 +122,7 @@ func (s *Service) SavePlayerRecording(id, token string, record PlayerRecording) 
 	} else {
 		if previous.Revision > 0 && (!record.StartedAt.Equal(previous.StartedAt) ||
 			record.ElapsedMS < previous.ElapsedMS || len(record.Events) < len(previous.Events) || len(record.Samples) < len(previous.Samples) ||
-			!slices.Equal(record.Events[:len(previous.Events)], previous.Events) || !equalPlayerSamples(record.Samples[:len(previous.Samples)], previous.Samples) || !playerSchedulingExtends(previous.Scheduling, record.Scheduling) || !playerPresentationExtends(previous.Presentation, record.Presentation)) {
+			!equalPlayerEvents(record.Events[:len(previous.Events)], previous.Events) || !hlsPlaybackExtends(previous.HLSPlayback, record.HLSPlayback) || !equalPlayerSamples(record.Samples[:len(previous.Samples)], previous.Samples) || !playerSchedulingExtends(previous.Scheduling, record.Scheduling) || !playerPresentationExtends(previous.Presentation, record.Presentation)) {
 			return nil, ErrReportChanged
 		}
 		if err := writePlayerRecording(dir, record); err != nil {
@@ -220,7 +220,7 @@ func attachPlayerArtifact(dir string, report *Report) error {
 	if report.Manifest.Protocol == ProtocolHLS || report.Manifest.Protocol == ProtocolWHEP {
 		expectedSource = "independent_pull"
 	}
-	if record.Source != expectedSource {
+	if record.Source != expectedSource || (record.HLSPlayback != nil && report.Manifest.Protocol != ProtocolHLS) {
 		return fmt.Errorf("%w: 播放器来源与采样协议不符", ErrInvalid)
 	}
 	if err := freezePlayerArtifact(dir, record); err != nil {
@@ -340,4 +340,17 @@ func readPlayerRecording(dir string) (PlayerRecording, error) {
 		return record, fmt.Errorf("%w: 播放器证据无法读取", ErrInvalid)
 	}
 	return record, nil
+}
+
+// HLS level_switch events contain optional numeric pointers, reallocated at each decode.
+func equalPlayerEvents(a, b []PlayerEvent) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !reflect.DeepEqual(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
 }

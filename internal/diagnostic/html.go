@@ -22,28 +22,34 @@ var httpTimingPhases = []struct{ Name, Label string }{
 }
 
 var reportPage = template.Must(template.New("report").Funcs(template.FuncMap{
-	"seconds":                func(ms int64) float64 { return float64(ms) / 1000 },
-	"finish":                 endReasonText,
-	"dumpName":               dumpName,
-	"join":                   strings.Join,
-	"modelProvider":          modelProviderLabel,
-	"stageName":              diagnosticReportStageLabel,
-	"reportOrigin":           diagnosticReportOrigin,
-	"isRTSP":                 isRTSPProtocol,
-	"rtspReport":             renderRTSPHTML,
-	"rtspEvidenceRows":       renderRTSPEvidenceRows,
-	"rtspFirstPacket":        rtspFirstPacket,
-	"isWHEP":                 func(p string) bool { return p == ProtocolWHEP },
-	"whepReport":             renderWHEPHTML,
-	"isDASH":                 func(p string) bool { return p == ProtocolDASH },
-	"dashReport":             renderDASHHTML,
-	"mediaArrival":           mediaArrivalLabel,
-	"phaseDuration":          requestPhaseDuration,
-	"requestKind":            httpTimingKindLabel,
-	"elapsed":                func(startMS, endMS int64) int64 { return endMS - startMS },
-	"pid":                    func(pid uint16) string { return fmt.Sprintf("0x%04X", pid) },
-	"streamType":             func(streamType uint8) string { return fmt.Sprintf("0x%02X", streamType) },
-	"tsEvent":                tsEventLabel,
+	"seconds":          func(ms int64) float64 { return float64(ms) / 1000 },
+	"finish":           endReasonText,
+	"dumpName":         dumpName,
+	"join":             strings.Join,
+	"modelProvider":    modelProviderLabel,
+	"stageName":        diagnosticReportStageLabel,
+	"reportOrigin":     diagnosticReportOrigin,
+	"isRTSP":           isRTSPProtocol,
+	"rtspReport":       renderRTSPHTML,
+	"rtspEvidenceRows": renderRTSPEvidenceRows,
+	"rtspFirstPacket":  rtspFirstPacket,
+	"isWHEP":           func(p string) bool { return p == ProtocolWHEP },
+	"whepReport":       renderWHEPHTML,
+	"isDASH":           func(p string) bool { return p == ProtocolDASH },
+	"dashReport":       renderDASHHTML,
+	"mediaArrival":     mediaArrivalLabel,
+	"phaseDuration":    requestPhaseDuration,
+	"requestKind":      httpTimingKindLabel,
+	"elapsed":          func(startMS, endMS int64) int64 { return endMS - startMS },
+	"pid":              func(pid uint16) string { return fmt.Sprintf("0x%04X", pid) },
+	"streamType":       func(streamType uint8) string { return fmt.Sprintf("0x%02X", streamType) },
+	"tsEvent":          tsEventLabel,
+	"hlsNumber": func(v *int) string {
+		if v == nil {
+			return "未测"
+		}
+		return strconv.Itoa(*v)
+	},
 	"playerState":            playerReportState,
 	"playerSource":           playerSourceLabel,
 	"playerEvidence":         func(events []Event) bool { return len(events) > 0 && events[0].Artifact == playerName },
@@ -576,6 +582,11 @@ thead{color:#52657e;background:#f7f9fc}
 </dl></article>
 {{end}}
 {{end}}
+{{if eq .Report.Manifest.Protocol "hls"}}<details><summary>播放器分片、档位与带宽数值</summary>
+{{with .Report.Player}}{{with .HLSPlayback}}<p>hls.js {{.Library}}；时间为播放器启动后的毫秒。只记录下载完成的媒体请求；与独立采样重叠不证明因果。上限外未记录 {{.Dropped}} 条。</p>
+<div class="scroll"><table><thead><tr><th>轨道 / 序号 / Part</th><th>请求档位</th><th>开始 / 首字节 / 完成 (ms)</th><th>字节</th><th>解析起止 / 写缓冲起止 (ms)</th></tr></thead><tbody>{{range .Loads}}<tr><td>{{.Track}} #{{.SN}} {{with .Part}}P{{.}}{{end}}</td><td>{{.Level}}</td><td>{{.StartMS}} / {{videoCount .FirstMS}} / {{.EndMS}}</td><td>{{.Bytes}}</td><td>{{with .Pipeline}}{{videoCount .ParseStart}}–{{videoCount .ParseEnd}} / {{videoCount .BufferStart}}–{{.BufferEnd}}{{else}}未测{{end}}</td></tr>{{end}}</tbody></table></div>
+<div class="scroll"><table><thead><tr><th>时间 (ms)</th><th>实际播放档位</th><th>清单声明 (bit/s)</th><th>ABR 带宽估算 (bit/s)，启动值可能是默认值</th></tr></thead><tbody>{{range .Samples}}<tr><td>{{.AtMS}}</td><td>{{hlsNumber .PlayingLevel}}</td><td>{{videoCount .VariantBPS}}</td><td>{{videoCount .EstimateBPS}}</td></tr>{{if eq .Mode "live"}}<tr><td colspan="4">距直播边缘当前 / 目标延时 (ms)：{{videoCount .LatencyMS}} / {{videoCount .TargetMS}}</td></tr>{{end}}{{end}}</tbody></table></div>
+{{else}}未采集（旧记录或原生播放器不提供 hls.js 轨迹）。{{end}}{{else}}未采集播放器轨迹。{{end}}</details>{{end}}
 {{with .Report.HLSABR}}<article><h2>HLS 变体与 ABR 对齐</h2><dl><dt>独立采样变体</dt><dd>{{with .SampledVariant}}#{{.}} · {{$.Report.HLSABR.SampledBandwidth}} bit/s{{else}}未记录{{end}}</dd><dt>ABR 切换次数</dt><dd>{{len .Switches}}</dd><dt>命中采样变体</dt><dd>{{.MatchedSwitches}}</dd></dl><div class="scroll"><table><thead><tr><th>采样时间 (ms)</th><th>档位</th><th>带宽</th><th>分辨率</th><th>最近播放请求</th><th>请求时间差</th><th>命中采样变体</th></tr></thead><tbody>{{range .Switches}}<tr><td>{{.AtMS}}</td><td>{{.Level}}</td><td>{{.Bandwidth}}</td><td>{{.Width}}×{{.Height}}</td><td>{{.NearestPlayerRequest}}</td><td>{{.RequestDeltaMS}}</td><td>{{.MatchesSampledVariant}}</td></tr>{{end}}</tbody></table></div><p class="timing-note">{{.Boundary}}</p></article>{{end}}
 {{with .Report.RTMPControl}}<article><h2>RTMP 控制面</h2><dl><dt>控制消息总数</dt><dd>{{.TotalMessages}}</dd><dt>Chunk Size 变更</dt><dd>{{.ChunkSizeChanges}}</dd><dt>ACK / Window 更新</dt><dd>{{.Acknowledgements}} / {{.WindowUpdates}}</dd><dt>Peer Bandwidth 更新</dt><dd>{{.PeerBandwidthUpdates}}</dd><dt>User Control / AMF 命令</dt><dd>{{.UserControlEvents}} / {{.CommandMessages}}</dd></dl>
 <div class="scroll"><table><thead><tr><th>到达 (ms)</th><th>类型</th><th>名称</th><th>值</th><th>事件</th><th>Level</th><th>Code</th></tr></thead><tbody>{{range .Messages}}<tr><td>{{.ArrivalMS}}</td><td>{{.Type}}</td><td>{{.Name}}</td><td>{{.Value}}</td><td>{{.Event}}</td><td>{{.Level}}</td><td>{{.Code}}</td></tr>{{end}}</tbody></table></div><p class="timing-note">{{.Boundary}}</p></article>{{end}}

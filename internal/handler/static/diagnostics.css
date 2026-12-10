@@ -911,3 +911,10 @@ td:not(:first-child) { font-family: var(--font-data); }
 .hls-focus li { margin-block: .75rem; }
 .result .panel-body:has(#report[hidden]) #hls-focus { display: none; }
 #hls-raw > summary, #hls-related > summary { cursor: pointer; }
+
+.hls-plot { display:block; width:100%; height:auto; max-width:64rem; color:var(--text); }
+.hls-plot text { fill:currentColor; font:11px system-ui,sans-serif; }
+
+.hls-picked { background:var(--accent-soft, #ebecff); outline:2px solid var(--accent, #6153ca); outline-offset:-2px; }
+.hls-plot [role="button"] { cursor:pointer; }
+.hls-plot [role="button"]:focus { outline:2px solid currentColor; }

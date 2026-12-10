@@ -11,7 +11,9 @@
     <script src="/static/opus-webm.js" defer></script>
     <script src="/static/mpegts.js" defer></script>
     <script src="/static/hls.min.js" defer></script>
+    <script src="/static/hls-playback.js" defer></script>
     <script src="/static/player-diagnostics.js" defer></script>
+    <script src="/static/hls-playback-view.js" defer></script>
     <script src="/static/diagnostics.js" defer></script>
     <script src="/static/diagnostics-navigation.js" defer></script>
     <script src="/static/onvif-discovery.js" defer></script>
@@ -223,6 +225,7 @@
                     <p id="hls-focus-scope" class="timing-note muted"></p>
                     <details id="hls-related" hidden><summary id="hls-related-summary"></summary><ul id="hls-related-list"></ul></details>
                 </section>
+                <details id="hls-playback" class="report-details" hidden><summary>查看播放器轨迹：分片、档位与带宽</summary><div id="hls-playback-body"></div></details>
                 <section id="player-preview" class="player-preview" aria-labelledby="player-preview-title" hidden>
                     <h3 id="player-preview-title">播放器预览</h3>
                     <video id="sample-player" controls muted playsinline preload="none" aria-label="采样流播放器"></video>

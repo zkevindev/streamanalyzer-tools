@@ -195,6 +195,7 @@
                 seeking: video.seeking,
                 hidden: document.hidden,
             };
+            if (this.hlsEvidence && this.hlsPlayer && !this.measurementEnded) this.hlsEvidence.sample(this.hlsPlayer, video, at);
             const quality = this.videoSample(at);
             if (quality) sample.video = quality;
             this.samples.push(sample);
@@ -772,6 +773,14 @@
             if (this.options.hlsLowLatency) config.lowLatencyMode = true;
             const player = new Hls(config);
             this.hlsPlayer = player;
+            if (Hls.version === '1.7.5') {
+                this.hlsEvidence ??= new HLSPlaybackRecorder(this.startClock);
+                for (const [event, method] of [[Hls.Events.FRAG_LOADED, 'loaded'], [Hls.Events.FRAG_BUFFERED, 'buffered']]) {
+                    player.on(event, (_event, data) => {
+                        if (this.active && !this.measurementEnded) this.hlsEvidence[method](data, this.elapsed());
+                    });
+                }
+            }
             this.releaseMedia = () => {
                 this.hlsPlayer = null;
                 player.destroy();
@@ -900,7 +909,8 @@
             const scheduling = this.schedulingSnapshot();
             const presentation = this.presentationSnapshot();
             return {
-                version: 4,
+                version: this.hlsEvidence ? 5 : 4,
+                hls_playback: this.hlsEvidence?.snapshot(),
                 revision: ++this.revision,
                 started_at: this.startedAt.toISOString(),
                 elapsed_ms: this.elapsed(),
