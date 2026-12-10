@@ -321,6 +321,10 @@ thead{color:#52657e;background:#f7f9fc}
 <body><main>
 {{if .BackURL}}<p><a href="{{.BackURL}}">返回排障工作台</a></p>{{end}}
 <h1>{{.Protocol}} 排障报告</h1>
+{{with .Report.HLSFocus}}<article id="hls-focus"><p>{{.ModeLabel}} · {{if eq .Primary.State "problem"}}优先排查{{else if eq .Primary.State "observed"}}本次已验证{{else}}证据不足{{end}}</p>
+<h2>{{.Primary.Title}}</h2><p>{{.Primary.Evidence}}</p><p><strong>先查什么：</strong>{{.Primary.Next}}</p>{{range .Primary.FindingIDs}}<a href="#{{.}}">查看证据 {{.}}</a> {{end}}<p class="timing-note">{{.Scope}}</p>
+{{if .Other}}<details><summary>其他排查方向（{{len .Other}}）</summary><ul>{{range .Other}}<li><strong>{{.Title}}</strong><p>{{.Evidence}}</p><p>下一步：{{.Next}}</p></li>{{end}}</ul></details>{{end}}</article>
+<details id="hls-raw"><summary>查看完整证据：分片、请求时序、播放器及规则明细</summary>{{end}}
 {{with automaticView .Report .Explanation}}{{template "automaticInvestigation" .}}{{end}}
 <p>规则版本 <code>{{.Report.RuleVersion}}</code></p>
 {{with .Report.Manifest.Observation}}
@@ -636,7 +640,7 @@ thead{color:#52657e;background:#f7f9fc}
 {{if eq .Report.Manifest.Observation.EndReason "size_limit"}}<dt>原始产物状态</dt><dd>达到上限，已保留可复盘前缀</dd>{{end}}
 <dt>SHA-256</dt><dd><code>{{.Report.Manifest.Stream.SHA256}}</code></dd>
 </dl></article>
-</main></body></html>`))
+{{if .Report.HLSFocus}}</details>{{end}}</main></body></html>`))
 
 func modelProviderLabel(provider string) string {
 	switch provider {

@@ -214,6 +214,15 @@
             </div>
             <div class="panel-body">
                 <p id="summary" class="muted" role="status">选择一条记录查看报告。</p>
+                <section id="hls-focus" class="hls-focus" aria-labelledby="hls-focus-title" hidden>
+                    <p id="hls-focus-label" class="hls-focus-label"></p>
+                    <h3 id="hls-focus-title"></h3>
+                    <p id="hls-focus-evidence"></p>
+                    <p><strong>先查什么：</strong><span id="hls-focus-next"></span></p>
+                    <div id="hls-focus-links" class="tool-row"></div>
+                    <p id="hls-focus-scope" class="timing-note muted"></p>
+                    <details id="hls-related" hidden><summary id="hls-related-summary"></summary><ul id="hls-related-list"></ul></details>
+                </section>
                 <section id="player-preview" class="player-preview" aria-labelledby="player-preview-title" hidden>
                     <h3 id="player-preview-title">播放器预览</h3>
                     <video id="sample-player" controls muted playsinline preload="none" aria-label="采样流播放器"></video>
@@ -226,6 +235,8 @@
                     </div>
                 </section>
                 <div id="report" hidden>
+                    <details id="hls-raw" class="report-details" hidden><summary>查看完整证据与导出：分片、请求时序、播放器及规则明细</summary></details>
+                    <div id="report-evidence">
                     <dl id="metrics" class="metrics"></dl>
                     <section id="throughput-report" hidden>
                         <h3 class="report-title">网络吞吐与媒体码率</h3>
@@ -413,6 +424,7 @@
                         </div>
                         <p id="model-status" class="muted" role="status"></p>
                         <div id="explanation"></div>
+                    </div>
                     </div>
                 </div>
             </div>

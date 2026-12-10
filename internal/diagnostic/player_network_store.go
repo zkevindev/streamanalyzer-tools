@@ -97,6 +97,7 @@ func persistPlayerNetwork(dir string, report *Report, value *PlayerNetworkReport
 	}
 	report.Manifest.PlayerNetwork, report.PlayerNetwork = &artifact, clonePlayerNetwork(value)
 	report.Manifest.Version = playerNetworkSchemaVersion
+	refreshHLSFocus(report)
 	return nil
 }
 
@@ -149,5 +150,6 @@ func importedPlayerNetwork(dir string, report *Report, entries map[string]*zip.F
 		return err
 	}
 	report.PlayerNetwork = clonePlayerNetwork(&value)
+	refreshHLSFocus(report)
 	return nil
 }

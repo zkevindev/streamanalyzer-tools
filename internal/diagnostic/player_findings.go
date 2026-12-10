@@ -8,6 +8,7 @@ import (
 )
 
 func addPlayerFindings(report *Report) {
+	defer refreshHLSFocus(report)
 	report.Findings = slices.DeleteFunc(report.Findings, func(f Finding) bool { return strings.HasPrefix(f.Code, "player_") })
 	player := report.Player
 	if player == nil {
