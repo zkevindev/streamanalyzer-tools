@@ -555,6 +555,7 @@ func (s *Service) detail(id string) (Detail, error) {
 		return Detail{}, err
 	}
 	detail.Report = &report
+	detail.ThroughputSplit = throughputSplit(report)
 	detail.DumpName = dumpName(run.Protocol)
 	detail.FLVReplayAvailable = canReplayFLV(report.Manifest)
 	detail.RTSPReplayAvailable = canReplayRTSP(report)

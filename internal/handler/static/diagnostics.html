@@ -14,6 +14,7 @@
     <script src="/static/hls-playback.js" defer></script>
     <script src="/static/player-diagnostics.js" defer></script>
     <script src="/static/hls-playback-view.js" defer></script>
+    <script src="/static/rtsp-packet-chart.js" defer></script>
     <script src="/static/diagnostics.js" defer></script>
     <script src="/static/diagnostics-navigation.js" defer></script>
     <script src="/static/onvif-discovery.js" defer></script>
@@ -242,7 +243,7 @@
                     <div id="report-evidence">
                     <dl id="metrics" class="metrics"></dl>
                     <section id="throughput-report" hidden>
-                        <h3 class="report-title">网络吞吐与媒体码率</h3>
+                        <h3 class="report-title">采集窗口的网络与媒体字节速率</h3>
                         <dl id="throughput-metrics" class="metrics"></dl>
                         <div id="throughput-chart"></div>
                         <div id="throughput-samples"></div>
@@ -316,7 +317,7 @@
                             <p id="rtsp-packets-note" class="timing-note muted"></p>
                             <div id="rtsp-packet-filters" class="tool-row" role="group" aria-label="筛选 RTP 报文"></div>
                             <div id="rtsp-packet-chart"></div>
-                            <div id="rtsp-packet-table"></div>
+                            <details id="rtsp-packet-raw" class="report-details"><summary>查看逐包原始数值</summary><div id="rtsp-packet-table"></div></details>
                         </details>
                     </section>
                     <section id="whep-report" aria-labelledby="whep-title" hidden>

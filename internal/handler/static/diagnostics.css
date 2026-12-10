@@ -918,3 +918,6 @@ td:not(:first-child) { font-family: var(--font-data); }
 .hls-picked { background:var(--accent-soft, #ebecff); outline:2px solid var(--accent, #6153ca); outline-offset:-2px; }
 .hls-plot [role="button"] { cursor:pointer; }
 .hls-plot [role="button"]:focus { outline:2px solid currentColor; }
+
+#rtsp-packet-chart circle[role=button] { cursor:pointer; }
+.rtsp-picked, #rtsp-packet-chart circle:focus { outline:2px solid var(--accent, #277aa7); outline-offset:-1px; }
