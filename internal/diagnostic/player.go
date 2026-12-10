@@ -44,6 +44,7 @@ type PlayerSample struct {
 }
 
 type PlayerRecording struct {
+	HLSPlayback  *HLSPlayback                 `json:"hls_playback,omitempty"`
 	Version      int                          `json:"version"`
 	Revision     int                          `json:"revision"`
 	StartedAt    time.Time                    `json:"started_at"`
@@ -76,6 +77,7 @@ type PlayerStall struct {
 }
 
 type PlayerReport struct {
+	HLSPlayback       *HLSPlayback              `json:"hls_playback,omitempty"`
 	State             string                    `json:"state"`
 	Revision          int                       `json:"revision"`
 	Engine            string                    `json:"engine"`
@@ -106,7 +108,7 @@ func validatePlayerRecording(record PlayerRecording, reference time.Time) error 
 	invalid := func() error {
 		return fmt.Errorf("%w: 播放器记录的事件、时钟或缓冲区数据无效", ErrInvalid)
 	}
-	if (record.Version != 1 && record.Version != 2 && record.Version != 3 && record.Version != 4) || record.Revision < 0 || record.StartedAt.IsZero() ||
+	if (record.Version < 1 || record.Version > 5) || record.Revision < 0 || record.StartedAt.IsZero() ||
 		record.ElapsedMS < 0 || record.ElapsedMS > maxPlayerElapsedMS ||
 		len(record.Events) > maxPlayerEvents || len(record.Samples) > maxPlayerSamples {
 		return invalid()
@@ -114,7 +116,10 @@ func validatePlayerRecording(record PlayerRecording, reference time.Time) error 
 	if (record.Scheduling != nil && record.Version < 3) || !validPlayerScheduling(record.Scheduling, record.ElapsedMS) {
 		return invalid()
 	}
-	if (record.Presentation != nil && record.Version != 4) || !validPlayerPresentation(record.Presentation, record.ElapsedMS) {
+	if (record.Presentation != nil && record.Version < 4) || !validPlayerPresentation(record.Presentation, record.ElapsedMS) {
+		return invalid()
+	}
+	if !validHLSPlayback(record.HLSPlayback, record) {
 		return invalid()
 	}
 	if !reference.IsZero() && math.Abs(float64(record.StartedAt.Sub(reference).Milliseconds())) > 60_000 {
@@ -188,7 +193,7 @@ func validatePlayerRecording(record PlayerRecording, reference time.Time) error 
 func analyzePlayer(record PlayerRecording, observation Observation) *PlayerReport {
 	offset := record.StartedAt.Sub(observation.StartedAt).Milliseconds()
 	result := &PlayerReport{
-		State: "recording", Revision: record.Revision, Engine: record.Engine, Source: record.Source,
+		HLSPlayback: record.HLSPlayback, State: "recording", Revision: record.Revision, Engine: record.Engine, Source: record.Source,
 		StartOffsetMS: offset, ElapsedMS: record.ElapsedMS, StallThresholdMS: playerStallThresholdMS,
 		BufferSamples: []PlayerBufferSample{}, Stalls: []PlayerStall{}, Events: record.Events,
 	}
