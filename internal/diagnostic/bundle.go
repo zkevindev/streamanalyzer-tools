@@ -455,7 +455,7 @@ func readManifest(entry *zip.File) (Manifest, error) {
 	}
 	obs := manifest.Observation
 	if obs.StartedAt.IsZero() || obs.RequestedSeconds < 1 || obs.RequestedSeconds > maxSeconds ||
-		obs.ElapsedMS < 0 || obs.ElapsedMS > 3_600_000 || endReasonText(obs.EndReason) == "" ||
+		obs.ElapsedMS < 0 || obs.ElapsedMS > 3_600_000 || protocolEndReasonText(manifest.Protocol, obs.EndReason) == "" ||
 		obs.HTTPStatus < 0 || obs.HTTPStatus > 599 || (obs.TTFBMS != nil && (*obs.TTFBMS < 0 || *obs.TTFBMS > obs.ElapsedMS)) {
 		return manifest, fmt.Errorf("%w: 采样元数据无效", ErrInvalid)
 	}
