@@ -122,3 +122,12 @@ func TestHLSPlaybackMaximaPreservedOnlyInsidePlayer(t *testing.T) {
 		t.Fatal("player-relative clock converted twice")
 	}
 }
+
+func TestPlayerRecordingV5RequiresHLSPlaybackEvidence(t *testing.T) {
+	if validHLSPlayback(nil, PlayerRecording{Version: 5}) {
+		t.Fatal("V5 unexpectedly accepted without HLS playback evidence")
+	}
+	if !validHLSPlayback(nil, PlayerRecording{Version: 4}) {
+		t.Fatal("legacy recording without HLS playback evidence should remain valid")
+	}
+}

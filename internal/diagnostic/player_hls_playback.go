@@ -42,7 +42,9 @@ type HLSPlaybackPoint struct {
 
 func validHLSPlayback(p *HLSPlayback, r PlayerRecording) bool {
 	if p == nil {
-		return true
+		// V5 identifies the HLS playback evidence envelope. A generic player
+		// recording without that evidence retains its original V1–V4 schema.
+		return r.Version < 5
 	}
 	if r.Version != 5 || r.Engine != "hlsjs" || r.Source != "independent_pull" || p.Library != "1.7.5" || len(p.Loads) > 192 || len(p.Samples) > 180 || p.Dropped < 0 || p.Dropped > 1000000000 {
 		return false
