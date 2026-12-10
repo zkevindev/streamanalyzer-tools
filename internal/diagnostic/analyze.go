@@ -162,6 +162,23 @@ func addCodec(names []string, name string) []string {
 	return append(names, name)
 }
 
+// WHEP has four additional terminal states; do not accept them for other protocols.
+func protocolEndReasonText(protocol, reason string) string {
+	if protocol == ProtocolWHEP {
+		switch reason {
+		case "stopped":
+			return "WHEP 采样已停止"
+		case "http_error":
+			return "WHEP 信令请求返回异常 HTTP 状态"
+		case "connect_error":
+			return "WHEP 会话未能建立"
+		case "stream_error":
+			return "WHEP 接收会话中断"
+		}
+	}
+	return endReasonText(reason)
+}
+
 func endReasonText(reason string) string {
 	switch reason {
 	case "eof":

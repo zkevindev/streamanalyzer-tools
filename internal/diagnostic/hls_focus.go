@@ -101,7 +101,9 @@ type HLSFocus struct {
 	Other     []HLSConclusion `json:"other,omitempty"`
 }
 
-type HLSConclusion struct {
+type HLSConclusion = ReportConclusion
+
+type ReportConclusion struct {
 	Code       string   `json:"code"`
 	State      string   `json:"state"` // problem, limited or observed (never a promise of playback)
 	Title      string   `json:"title"`

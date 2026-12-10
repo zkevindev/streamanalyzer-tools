@@ -11,6 +11,8 @@ const endLabels = {
     http_status: 'HTTP 状态异常', request_error: '请求失败',
     invalid_flv: 'FLV 头部异常', truncated_tag: 'FLV 标签提前结束', body_error: '读取响应体中断',
     rtmp_error: 'RTMP 连接或读取失败', rtsp_error: 'RTSP 控制或接收失败', hls_error: 'HLS 播放列表不可用',
+    http_error: 'WHEP 信令请求返回异常 HTTP 状态', connect_error: 'WHEP 会话未能建立',
+    stream_error: 'WHEP 接收会话中断', stopped: 'WHEP 采样已停止',
     whep_signaling_error: 'WHEP 信令失败', whep_sdp_error: 'WHEP SDP 协商失败',
     whep_ice_failed: 'WHEP ICE 连接失败', whep_dtls_failed: 'WHEP DTLS 握手失败', whep_error: 'WHEP 接收失败',
     udp_bind_error: '无法监听 UDP 地址', udp_read_error: '读取 UDP 数据报失败', timeline_limit: '达到证据时间线上限',
@@ -2496,6 +2498,37 @@ function renderExplanation(result) {
     if (hypotheses.childElementCount) content.append(hypotheses);
 }
 
+// A presentation of the same primary rule as the offline HTML; the original
+// findings/assessment and detailed protocol charts remain independent evidence.
+function renderPrimaryFocus(detail) {
+    const host = node('primary-focus'), rules = node('other-rules'), evidence = node('rule-evidence');
+    const primary = detail.primary_focus;
+    const shown = Boolean(primary && detail.report?.manifest.protocol !== 'hls');
+    host.hidden = rules.hidden = !shown;
+    if (!shown) {
+        if (evidence.parentElement === rules) rules.after(evidence);
+        return;
+    }
+    if (evidence.parentElement !== rules) rules.append(evidence);
+    if (host.dataset.run !== detail.id) { rules.open = false; host.dataset.run = detail.id; }
+    host.dataset.state = primary.state;
+    host.dataset.code = primary.code;
+    const labels = {problem:'优先排查', limited:'证据范围', observed:'本窗口观测'};
+    node('primary-label').textContent = protocolLabel(detail.report.manifest.protocol, detail.origin)+' · '+labels[primary.state];
+    node('primary-title').textContent = primary.title;
+    node('primary-evidence').textContent = primary.evidence;
+    node('primary-next').textContent = primary.next;
+    const links = node('primary-links');
+    links.replaceChildren(...(primary.finding_ids || []).map(id => {
+        const link = element('a', '查看依据 '+id);
+        link.href = '#' + encodeURIComponent(id);
+        link.addEventListener('click', e => { e.preventDefault(); showFinding(id); });
+        return link;
+    }));
+    links.hidden = !links.childElementCount;
+    node('other-rules-title').textContent = '查看全部规则依据（'+(detail.report.findings || []).length+' 条）与原始分层判断';
+}
+
 function renderHLSFocus(detail) {
     const host = node('hls-focus');
     const raw = node('hls-raw');
@@ -2553,6 +2586,7 @@ function renderDetail(detail) {
     node('delete-run').hidden = protectedRun || currentStatus === 'running';
     node('report').hidden = !detail.report;
     renderHLSFocus(detail);
+    renderPrimaryFocus(detail);
     renderHLSPlayback(detail);
     node('compare-report').hidden = !detail.report;
     node('share-report').hidden = !detail.report;

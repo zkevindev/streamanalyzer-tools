@@ -217,6 +217,11 @@
             </div>
             <div class="panel-body">
                 <p id="summary" class="muted" role="status">选择一条记录查看报告。</p>
+                <section id="primary-focus" class="hls-focus" aria-labelledby="primary-title" hidden>
+                    <p id="primary-label" class="hls-focus-label"></p><h3 id="primary-title"></h3>
+                    <p id="primary-evidence"></p><p><strong>先查什么：</strong><span id="primary-next"></span></p>
+                    <div id="primary-links" class="tool-row"></div>
+                </section>
                 <section id="hls-focus" class="hls-focus" aria-labelledby="hls-focus-title" hidden>
                     <p id="hls-focus-label" class="hls-focus-label"></p>
                     <h3 id="hls-focus-title"></h3>
@@ -414,13 +419,14 @@
                         </div>
                         <div id="comparison-result"></div>
                     </section>
-                    <section id="report-assessment" class="stall-assessment" aria-labelledby="report-assessment-title" hidden>
+                    <details id="other-rules" class="report-details" hidden><summary id="other-rules-title">查看全部规则依据</summary></details>
+                    <div id="rule-evidence"><section id="report-assessment" class="stall-assessment" aria-labelledby="report-assessment-title" hidden>
                         <h3 id="report-assessment-title" class="report-title">整报告分层排查</h3>
                         <div id="report-assessment-content"></div>
                     </section>
                     <h3 class="report-title">规则诊断</h3>
                     <div id="trace" class="trace" role="group" aria-label="异常时间线" hidden></div>
-                    <div id="findings"></div>
+                    <div id="findings"></div></div>
                     <div class="model">
                         <div class="panel-heading">
                             <h3 id="report-model-heading">整份报告汇总</h3>

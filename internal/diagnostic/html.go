@@ -22,29 +22,30 @@ var httpTimingPhases = []struct{ Name, Label string }{
 }
 
 var reportPage = template.Must(template.New("report").Funcs(template.FuncMap{
-	"seconds":          func(ms int64) float64 { return float64(ms) / 1000 },
-	"throughputSplit":  throughputSplit,
-	"finish":           endReasonText,
-	"dumpName":         dumpName,
-	"join":             strings.Join,
-	"modelProvider":    modelProviderLabel,
-	"stageName":        diagnosticReportStageLabel,
-	"reportOrigin":     diagnosticReportOrigin,
-	"isRTSP":           isRTSPProtocol,
-	"rtspReport":       renderRTSPHTML,
-	"rtspEvidenceRows": renderRTSPEvidenceRows,
-	"rtspFirstPacket":  rtspFirstPacket,
-	"isWHEP":           func(p string) bool { return p == ProtocolWHEP },
-	"whepReport":       renderWHEPHTML,
-	"isDASH":           func(p string) bool { return p == ProtocolDASH },
-	"dashReport":       renderDASHHTML,
-	"mediaArrival":     mediaArrivalLabel,
-	"phaseDuration":    requestPhaseDuration,
-	"requestKind":      httpTimingKindLabel,
-	"elapsed":          func(startMS, endMS int64) int64 { return endMS - startMS },
-	"pid":              func(pid uint16) string { return fmt.Sprintf("0x%04X", pid) },
-	"streamType":       func(streamType uint8) string { return fmt.Sprintf("0x%02X", streamType) },
-	"tsEvent":          tsEventLabel,
+	"seconds":           func(ms int64) float64 { return float64(ms) / 1000 },
+	"primaryForDisplay": primaryForDisplay,
+	"throughputSplit":   throughputSplit,
+	"finish":            protocolEndReasonText,
+	"dumpName":          dumpName,
+	"join":              strings.Join,
+	"modelProvider":     modelProviderLabel,
+	"stageName":         diagnosticReportStageLabel,
+	"reportOrigin":      diagnosticReportOrigin,
+	"isRTSP":            isRTSPProtocol,
+	"rtspReport":        renderRTSPHTML,
+	"rtspEvidenceRows":  renderRTSPEvidenceRows,
+	"rtspFirstPacket":   rtspFirstPacket,
+	"isWHEP":            func(p string) bool { return p == ProtocolWHEP },
+	"whepReport":        renderWHEPHTML,
+	"isDASH":            func(p string) bool { return p == ProtocolDASH },
+	"dashReport":        renderDASHHTML,
+	"mediaArrival":      mediaArrivalLabel,
+	"phaseDuration":     requestPhaseDuration,
+	"requestKind":       httpTimingKindLabel,
+	"elapsed":           func(startMS, endMS int64) int64 { return endMS - startMS },
+	"pid":               func(pid uint16) string { return fmt.Sprintf("0x%04X", pid) },
+	"streamType":        func(streamType uint8) string { return fmt.Sprintf("0x%02X", streamType) },
+	"tsEvent":           tsEventLabel,
 	"hlsNumber": func(v *int) string {
 		if v == nil {
 			return "未测"
@@ -328,6 +329,8 @@ thead{color:#52657e;background:#f7f9fc}
 <body><main>
 {{if .BackURL}}<p><a href="{{.BackURL}}">返回排障工作台</a></p>{{end}}
 <h1>{{.Protocol}} 排障报告</h1>
+{{$primary := primaryForDisplay .Report}}{{with $primary}}<article id="primary-focus"><p>{{if eq .State "problem"}}优先排查{{else if eq .State "observed"}}本窗口观测{{else}}证据范围{{end}}</p><h2>{{.Title}}</h2>
+<p>{{.Evidence}}</p><p><strong>先查什么：</strong>{{.Next}}</p>{{range .FindingIDs}}<a href="#{{.}}">查看依据 {{.}}</a>{{end}}</article>{{end}}
 {{with .Report.HLSFocus}}<article id="hls-focus"><p>{{.ModeLabel}} · {{if eq .Primary.State "problem"}}优先排查{{else if eq .Primary.State "observed"}}本次已验证{{else}}证据不足{{end}}</p>
 <h2>{{.Primary.Title}}</h2><p>{{.Primary.Evidence}}</p><p><strong>先查什么：</strong>{{.Primary.Next}}</p>{{range .Primary.FindingIDs}}<a href="#{{.}}">查看证据 {{.}}</a> {{end}}<p class="timing-note">{{.Scope}}</p>
 {{if .Other}}<details><summary>其他排查方向（{{len .Other}}）</summary><ul>{{range .Other}}<li><strong>{{.Title}}</strong><p>{{.Evidence}}</p><p>下一步：{{.Next}}</p></li>{{end}}</ul></details>{{end}}</article>
@@ -339,7 +342,7 @@ thead{color:#52657e;background:#f7f9fc}
 <dl><dt>{{if $.Datagram}}监听地址{{else}}来源{{end}}</dt><dd>{{reportOrigin $.Report.Manifest.Protocol .Origin}}</dd>
 <dt>开始时间</dt><dd>{{.StartedAt.Format "2006-01-02 15:04:05 UTC"}}</dd>
 <dt>采样时长</dt><dd>{{printf "%.3f" (seconds .ElapsedMS)}} 秒 / 计划 {{.RequestedSeconds}} 秒</dd>
-<dt>结束原因</dt><dd>{{finish .EndReason}}</dd>
+<dt>结束原因</dt><dd>{{finish $.Report.Manifest.Protocol .EndReason}}</dd>
 {{if $.Report.Manifest.AnalysisProfile}}<dt>诊断场景</dt><dd>{{$.Report.Manifest.AnalysisProfile}} · 首帧 {{$.Report.Manifest.AnalysisThresholds.FirstFrameWarnMS}} / 空洞 {{$.Report.Manifest.AnalysisThresholds.VideoGapWarnMS}} / DTS {{$.Report.Manifest.AnalysisThresholds.DTSGapWarnMS}} / GOP {{$.Report.Manifest.AnalysisThresholds.GOPWarnMS}} ms</dd>{{end}}
 {{if .HTTPStatus}}<dt>HTTP 状态</dt><dd>{{.HTTPStatus}}</dd>{{end}}
 {{if not $.HTTPRequests}}{{with .TTFBMS}}<dt>{{if eq $.Report.Manifest.Protocol "rtmp"}}RTMP 首字节{{else if isRTSP $.Report.Manifest.Protocol}}RTSP 首字节{{else}}响应首字节{{end}}</dt><dd>{{.}} ms</dd>{{end}}{{end}}
@@ -600,6 +603,7 @@ thead{color:#52657e;background:#f7f9fc}
 {{range .BlackIntervals}}<p>黑帧 {{.StartMS}}–{{.EndMS}} ms · {{.DurationMS}} ms</p>{{end}}{{range .FreezeIntervals}}<p>冻结 {{.StartMS}}–{{.EndMS}} ms · {{.DurationMS}} ms</p>{{end}}{{range .SilenceIntervals}}<p>静音 {{.StartMS}}–{{.EndMS}} ms · {{.DurationMS}} ms</p>{{end}}
 {{if .Correlations}}<h3>跨层时间关联</h3><div class="scroll"><table><thead><tr><th>内容异常</th><th>内容时间</th><th>估算采样时间</th><th>网络证据</th><th>播放器卡顿</th><th>RTMP 控制</th><th>低吞吐秒</th><th>说明</th></tr></thead><tbody>{{range .Correlations}}<tr><td>{{.ContentKind}}</td><td>{{.ContentStartMS}}–{{.ContentEndMS}}</td><td>{{.AlignedStartMS}}–{{.AlignedEndMS}}</td><td>{{.NetworkFindingIDs}}</td><td>{{.PlayerStalls}}</td><td>{{.RTMPControls}}</td><td>{{.LowThroughputSecs}}</td><td>{{.Message}}</td></tr>{{end}}</tbody></table></div><p class="timing-note">对齐方式 {{.CorrelationAlignment}}；同期关系不是确定根因。</p>{{end}}
 <ul>{{range .Limitations}}<li>{{.}}</li>{{end}}</ul><p class="timing-note">检测规则 {{.Version}} · 源流 SHA-256 <code>{{.SourceArtifact.SHA256}}</code></p></article>{{end}}
+{{if $primary}}<details id="other-rules"><summary>查看全部规则依据（{{len .Report.Findings}} 条）与原始分层判断</summary>{{end}}
 {{with .Report.Assessment}}<article class="stall-assessment"><h2>整报告分层排查</h2>
 <p class="stall-assessment-conclusion">{{.Conclusion}}</p><p class="timing-note">无需大模型即可生成；方向只引用本次规则证据，仍需按建议验证根因。</p>
 {{range .Directions}}<section class="stall-direction" data-state="{{.Status}}"><h3>{{.Title}} <span class="direction-state">{{assessmentState .Status}}</span></h3><p>{{.Message}}</p>
@@ -628,7 +632,7 @@ thead{color:#52657e;background:#f7f9fc}
 {{end}}
 </table></div>{{end}}
 </article>
-{{else}}<p>这次采样暂无规则触发。</p>{{end}}
+{{else}}<p>这次采样暂无规则触发。</p>{{end}}{{if $primary}}</details>{{end}}
 {{with .Explanation}}
 <h2 id="report-model-heading">整份报告汇总{{with .ReportInputEvidence}}{{if eq .Mode "vision"}}（图文解读）{{else}}（文本解读）{{end}}{{end}}</h2>
 <article><p><small>解读来源 {{modelProvider .Provider}}{{if .Model}} · {{.Model}}{{end}}</small></p>
