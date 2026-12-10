@@ -243,10 +243,11 @@ type Report struct {
 
 type Detail struct {
 	Run
-	AutomaticRunning    bool         `json:"automatic_running,omitempty"`
-	RTSPReplayAvailable bool         `json:"rtsp_replay_available,omitempty"`
-	FLVReplayAvailable  bool         `json:"flv_replay_available,omitempty"`
-	DumpName            string       `json:"dump_name,omitempty"`
-	Report              *Report      `json:"report,omitempty"`
-	Explanation         *Explanation `json:"explanation,omitempty"`
+	ThroughputSplit     *ThroughputSplit `json:"throughput_split,omitempty"`
+	AutomaticRunning    bool             `json:"automatic_running,omitempty"`
+	RTSPReplayAvailable bool             `json:"rtsp_replay_available,omitempty"`
+	FLVReplayAvailable  bool             `json:"flv_replay_available,omitempty"`
+	DumpName            string           `json:"dump_name,omitempty"`
+	Report              *Report          `json:"report,omitempty"`
+	Explanation         *Explanation     `json:"explanation,omitempty"`
 }

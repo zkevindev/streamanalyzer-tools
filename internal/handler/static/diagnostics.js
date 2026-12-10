@@ -158,7 +158,7 @@ function renderRTSPReport(report) {
     node('rtsp-sequence-note').textContent = metrics?.transport === 'udp' ? '序号缺口和缺失包是接收点估计，使用有限回填窗口；源端漏发、链路丢包和迟到包都可能影响结果，需对照源端及中间网络证据。' : rtspSequenceNote;
     if (!metrics) {
         renderMetrics('rtsp-metrics', []);
-        for (const id of ['rtsp-request-table', 'rtsp-declared-tracks', 'rtsp-received-tracks', 'rtsp-sequence-table', 'rtsp-packet-filters', 'rtsp-packet-table']) node(id)?.replaceChildren();
+        for (const id of ['rtsp-request-table', 'rtsp-declared-tracks', 'rtsp-received-tracks', 'rtsp-sequence-table', 'rtsp-packet-filters', 'rtsp-packet-chart', 'rtsp-packet-table']) node(id)?.replaceChildren();
         if (node('rtsp-packets-section')) node('rtsp-packets-section').hidden = true;
         node('rtsp-report-state').textContent = '当前报告未包含 RTSP 会话与 RTP 接收指标。';
         return;
@@ -211,64 +211,23 @@ function renderRTSPReport(report) {
             ...['sequence_gaps', 'missing_sequence_packets', 'out_of_order_packets', 'duplicate_packets', 'ssrc_changes', 'sequence_resets', 'timestamp_regressions'].map((key) => rtspObservedCounter(track, track[key])),
         ];
     })) : element('p', '轨道序号统计未观测。', 'timing-note muted'));
-    renderRTSPPacketSamples(packetReport);
+    renderRTSPPacketSamples(packetReport, report.manifest.observation.elapsed_ms);
     for (const table of node('rtsp-report').querySelectorAll('.scroll')) { table.tabIndex = 0; table.setAttribute('role', 'region'); table.setAttribute('aria-label', 'RTSP 与 RTP 证据表，可横向滚动'); }
 }
 
 const rtspAnomalyLabels = { seq_gap: '序号缺口', out_of_order: '乱序', duplicate: '重复', seq_reset: '序号重置', ts_regression: '时间戳回退', ssrc_change: 'SSRC 变化' };
 let rtspPacketFilter = 'all';
 
-function renderRTSPDeltaChart(samples) {
-    const points = samples.filter((pkt) => pkt.timestamp_delta_ms != null);
-    if (points.length < 2) return null;
-    const figure = element('figure', '', 'player-buffer-chart');
-    figure.append(element('figcaption', `RTP 时间戳步进 ΔTS (ms) · 共 ${points.length} 包（异常包以红/橙点标出）`));
-    const svgEl = (tag, attrs, text) => {
-        const part = document.createElementNS('http://www.w3.org/2000/svg', tag);
-        for (const [k, v] of Object.entries(attrs)) part.setAttribute(k, v);
-        if (text != null) part.textContent = text;
-        return part;
-    };
-    const vals = points.map((p) => p.timestamp_delta_ms);
-    const minVal = Math.min(0, ...vals);
-    const maxVal = Math.max(40, ...vals);
-    const span = Math.max(1, maxVal - minVal);
-    const x = (i) => 48 + (536 * i) / Math.max(1, points.length - 1);
-    const y = (v) => 108 - (86 * (v - minVal)) / span;
-    const svg = svgEl('svg', { viewBox: '0 0 615 138', role: 'img', 'aria-label': 'RTP 报文时间戳步进 ΔTS 曲线' });
-    for (const tick of [minVal, (minVal + maxVal) / 2, maxVal]) {
-        svg.append(
-            svgEl('line', { x1: 48, y1: y(tick), x2: 584, y2: y(tick), class: 'grid' }),
-            svgEl('text', { x: 42, y: y(tick) + 4, 'text-anchor': 'end' }, `${tick.toFixed(0)}ms`)
-        );
-    }
-    svg.append(svgEl('polyline', {
-        points: points.map((p, i) => `${x(i).toFixed(1)},${y(p.timestamp_delta_ms).toFixed(1)}`).join(' '),
-        class: 'line',
-    }));
-    points.forEach((p, i) => {
-        if (!p.anomaly) return;
-        const fill = (p.anomaly === 'seq_gap' || p.anomaly === 'seq_reset') ? 'var(--danger-dot)' : 'var(--warn-dot)';
-        const dot = svgEl('circle', { cx: x(i).toFixed(1), cy: y(p.timestamp_delta_ms).toFixed(1), r: 3.5, fill });
-        dot.append(svgEl('title', `#${p.index} Seq=${p.sequence} ΔTS=${p.timestamp_delta_ms.toFixed(1)}ms (${rtspAnomalyLabels[p.anomaly] || p.anomaly})`));
-        svg.append(dot);
-    });
-    svg.append(
-        svgEl('text', { x: 48, y: 128, 'text-anchor': 'start' }, `#${points[0].index}`),
-        svgEl('text', { x: 316, y: 128, 'text-anchor': 'middle' }, 'RTP 报文序'),
-        svgEl('text', { x: 584, y: 128, 'text-anchor': 'end' }, `#${points[points.length - 1].index}`)
-    );
-    figure.append(svg);
-    return figure;
-}
-
-function renderRTSPPacketSamples(packetReport) {
+function renderRTSPPacketSamples(packetReport, elapsedMS) {
     const section = node('rtsp-packets-section');
     if (!section) return;
+    const raw = node('rtsp-packet-raw');
+    if (raw.dataset.run !== currentID) { raw.open = false; raw.dataset.run = currentID; rtspPacketFilter = 'all'; }
     const samples = packetReport?.samples || [];
     section.hidden = !samples.length;
     if (!samples.length) {
         node('rtsp-packet-filters').replaceChildren();
+        node('rtsp-packet-chart').replaceChildren();
         node('rtsp-packet-table').replaceChildren();
         return;
     }
@@ -276,7 +235,7 @@ function renderRTSPPacketSamples(packetReport) {
     const videoCount = samples.filter((item) => item.kind === 'video').length;
     const audioCount = samples.filter((item) => item.kind === 'audio').length;
     node('rtsp-packets-summary').textContent = `RTP 报文序号与时间戳明细（${samples.length} 条${anomalyCount ? ` · ${anomalyCount} 条异常` : ''}）`;
-    const noteParts = ['展示采样前缀与异常 RTP 报文的头字段（SSRC、PT、Sequence Number、RTP Timestamp 及相邻增量）。'];
+    const noteParts = [`归属轨道的 ${samples.length + (packetReport.truncated || 0)} 个包头中保留 ${samples.length} 个：前 120 个及后续异常（最多 200 个）。ΔTS 是相对同轨道、同 SSRC 序号基线的媒体时间戳差，不是网络到达间隔或抖动。图中空白不代表网络丢包。`];
     if (packetReport.truncated > 0) noteParts.push(`另有 ${packetReport.truncated.toLocaleString()} 个 RTP 包未在此展开，已全部计入轨道统计。`);
     node('rtsp-packets-note').textContent = noteParts.join(' ');
 
@@ -325,7 +284,17 @@ function renderRTSPPacketSamples(packetReport) {
         node('rtsp-packet-filters').replaceChildren(...filterButtons, csvBtn);
         const chartHost = node('rtsp-packet-chart');
         if (chartHost) {
-            const chartEl = renderRTSPDeltaChart(filtered);
+            const maxMS = Math.max(elapsedMS || 0, ...samples.map(p => p.arrival_ms).filter(Number.isFinite));
+            const chartEl = renderRTSPDeltaChart(filtered, maxMS, index => {
+                const row = node('rtsp-packet-table').querySelector('[data-packet="' + index + '"]');
+                if (!row) return;
+                node('rtsp-packet-table').querySelector('.rtsp-picked')?.classList.remove('rtsp-picked');
+                raw.open = true;
+                row.classList.add('rtsp-picked');
+                row.tabIndex = -1;
+                row.focus({preventScroll:true});
+                row.scrollIntoView({block:'center'});
+            });
             chartHost.replaceChildren(...(chartEl ? [chartEl] : []));
         }
         node('rtsp-packet-table').replaceChildren(filtered.length ? renderTable(
@@ -343,6 +312,7 @@ function renderRTSPPacketSamples(packetReport) {
                 ];
             })
         ) : element('p', '当前筛选条件下没有 RTP 报文。', 'timing-note muted'));
+        node('rtsp-packet-table').querySelectorAll('tbody tr').forEach((row,i) => { row.dataset.packet = filtered[i].index; });
     };
     draw();
 }
@@ -2159,73 +2129,87 @@ function renderRTMPControl(control) {
     node('rtmp-control-boundary').textContent = control.boundary;
 }
 
-function renderThroughputChart(throughput) {
-    const samples = throughput?.samples || [];
-    if (samples.length < 2) return null;
+// Use the exact same series/values for the static SVG and the MyGo/React chart.
+function throughputGraph(throughput, split) {
+    const series = [
+        {key:'network', label:'已记录网络字节', color:'accent', type:'bar'},
+        {key:'media', label:'已记录媒体字节', color:'neutral', type:'bar'},
+    ];
+    if (split.first_observed) series.push({key:'first', label:split.first, color:'secondary', type:'bar'});
+    if (split.second_observed) series.push({key:'second', label:split.second, color:'success', type:'bar'});
+    const values = (throughput.samples || []).filter(s => s.duration_ms > 0).map(s => {
+        const rate = n => n * 8 / s.duration_ms; // bits/ms == decimal kb/s, including the last partial second.
+        const point = {label:`${s.second}–${Number((s.second+s.duration_ms/1000).toFixed(3))} s`, network:s.network_kbps, media:rate(s.media_bytes)};
+        if (split.first_observed) point.first = rate(s.video_bytes);
+        if (split.second_observed) point.second = rate(s.audio_bytes);
+        return point;
+    });
+    return {id:'throughput-chart', title:'采集窗口内的字节速率', subtitle:'按每个时间桶的有效时长计算；总量与分量不叠加。', unit:'kb/s', values, series};
+}
+
+function renderThroughputChart(graph) {
+    if (!graph.values.length) return null;
     const figure = element('figure', '', 'player-buffer-chart');
-    figure.append(element('figcaption', `每秒网络吞吐曲线 (kb/s) · 均值 ${throughput.average_network_kbps.toFixed(1)} kb/s`));
-    const svgEl = (tag, attrs, text) => {
-        const part = document.createElementNS('http://www.w3.org/2000/svg', tag);
-        for (const [k, v] of Object.entries(attrs)) part.setAttribute(k, v);
-        if (text != null) part.textContent = text;
-        return part;
+    const colors = {accent:'#247cad', neutral:'#687387', secondary:'#a26719', success:'#18845d'};
+    const caption = element('figcaption', graph.title+' (kb/s) · '+graph.subtitle);
+    figure.append(caption);
+    const svgEl = (name, attrs, text) => {
+        const el = document.createElementNS('http://www.w3.org/2000/svg', name);
+        for (const [key,val] of Object.entries(attrs)) el.setAttribute(key,val);
+        if (text != null) el.textContent = text;
+        return el;
     };
-    const maxKbps = Math.max(10, throughput.maximum_network_kbps * 1.15);
-    const x = (i) => 52 + (532 * i) / Math.max(1, samples.length - 1);
-    const y = (v) => 108 - (86 * v) / maxKbps;
-    const svg = svgEl('svg', { viewBox: '0 0 615 138', role: 'img', 'aria-label': '每秒网络吞吐曲线' });
-    for (const tick of [0, maxKbps / 2, maxKbps]) {
-        svg.append(
-            svgEl('line', { x1: 52, y1: y(tick), x2: 584, y2: y(tick), class: 'grid' }),
-            svgEl('text', { x: 46, y: y(tick) + 4, 'text-anchor': 'end' }, `${Math.round(tick)}`)
-        );
+    const maxY = Math.max(1, ...graph.values.flatMap(v=>graph.series.map(s=>v[s.key])));
+    const svg = svgEl('svg', {viewBox:'0 0 630 146', role:'img', 'aria-label':graph.title});
+    const barGroup = 530 / graph.values.length, barWidth = barGroup * 0.85 / graph.series.length;
+    for (const tick of [0,maxY/2,maxY]) {
+        const y = 105 - tick/maxY * 80;
+        svg.append(svgEl('line',{x1:72,x2:602,y1:y,y2:y,class:'grid'}),
+            svgEl('text',{x:67,y:y+3,'text-anchor':'end'}, Number(tick.toFixed(1))));
     }
-    const avgY = y(throughput.average_network_kbps);
-    svg.append(svgEl('line', { x1: 52, y1: avgY, x2: 584, y2: avgY, stroke: 'var(--muted)', 'stroke-dasharray': '4 3', 'stroke-width': 1 }));
-    svg.append(svgEl('polyline', {
-        points: samples.map((s, i) => `${x(i).toFixed(1)},${y(s.network_kbps).toFixed(1)}`).join(' '),
-        class: 'line',
+    graph.values.forEach((v,i) => graph.series.forEach((s,j) => {
+        const height = 80 * v[s.key] / maxY;
+        const bar = svgEl('rect',{x:72 + barGroup*i + barWidth*j, y:105-height, height, width:barWidth, fill:colors[s.color]});
+        bar.append(svgEl('title',{},v.label+' · '+s.label+' '+v[s.key].toFixed(2)+' kb/s'));
+        svg.append(bar);
     }));
-    svg.append(
-        svgEl('text', { x: 52, y: 128, 'text-anchor': 'start' }, `${samples[0].second}s`),
-        svgEl('text', { x: 318, y: 128, 'text-anchor': 'middle' }, '采样秒'),
-        svgEl('text', { x: 584, y: 128, 'text-anchor': 'end' }, `${samples[samples.length - 1].second}s`)
-    );
-    figure.append(svg);
+    svg.append(svgEl('text',{x:72,y:128},graph.values[0].label));
+    if (graph.values.length>1) svg.append(svgEl('text',{x:602,y:128,'text-anchor':'end'},graph.values.at(-1).label));
+    const legend=element('p','','timing-note');
+    graph.series.forEach(s=>{const name=element('span','■ '+s.label+'　');name.style.color=colors[s.color];legend.append(name);});
+    figure.append(svg,legend);
     return figure;
 }
 
-function renderThroughput(report) {
+function renderThroughput(report, split) {
     const throughput = report.throughput;
     node('throughput-report').hidden = !throughput;
     if (!throughput) {
         node('throughput-chart')?.replaceChildren();
+        window.dispatchEvent(new CustomEvent('workbench-chart-change',{detail:{id:'throughput-chart',values:[],series:[]}}));
         return;
     }
+    split ??= {missing:'未测',note:'当前报告未提供音视频拆分口径。'};
+    const first = throughput.average_video_kbps, second = throughput.average_audio_kbps;
+    const metric = (v, measured) => measured ? v.toFixed(1)+' kb/s' : split.missing;
+    const buckets = split.first ? [split.first+' / '+split.second+'字节速率',metric(first,split.first_observed)+' / '+metric(second,split.second_observed)] : ['音视频分量','未拆分'];
     renderMetrics('throughput-metrics', [
         ['平均网络吞吐', throughput.average_network_kbps.toFixed(1) + ' kb/s'],
-        ['平均媒体码率', throughput.average_media_kbps.toFixed(1) + ' kb/s'],
-        ['视频 / 音频媒体码率', `${throughput.average_video_kbps.toFixed(1)} / ${throughput.average_audio_kbps.toFixed(1)} kb/s`],
+        ['平均媒体字节速率', throughput.average_media_kbps.toFixed(1) + ' kb/s'], buckets,
         ['每秒吞吐最低 / 最高', `${throughput.minimum_network_kbps.toFixed(1)} / ${throughput.maximum_network_kbps.toFixed(1)} kb/s`],
     ]);
     const chartHost = node('throughput-chart');
     if (chartHost) {
-        const chartEl = renderThroughputChart(throughput);
-        chartHost.replaceChildren(...(chartEl ? [chartEl] : []));
-        window.dispatchEvent(new CustomEvent('workbench-chart-change', {
-            detail: {
-                id: 'throughput-chart',
-                title: '每秒网络吞吐曲线',
-                subtitle: `均值 ${throughput.average_network_kbps.toFixed(1)} kb/s`,
-                unit: 'kb/s',
-                values: (throughput.samples || []).map(sample => ({ label: `${sample.second}s`, network: sample.network_kbps })),
-                series: [{ key: 'network', label: '网络吞吐', color: 'accent', type: 'area' }],
-            },
-        }));
+        const graph = throughputGraph(throughput, split);
+        const svg = renderThroughputChart(graph);
+        chartHost.replaceChildren(...(svg ? [svg] : []));
+        window.dispatchEvent(new CustomEvent('workbench-chart-change', {detail:graph}));
     }
-    node('throughput-samples').replaceChildren(renderTable(['秒', '有效时长', '网络字节', '媒体字节', '视频字节', '音频字节', '网络吞吐'],
-        (throughput.samples || []).map(sample => [sample.second, time(sample.duration_ms), bytes(sample.network_bytes), bytes(sample.media_bytes), bytes(sample.video_bytes), bytes(sample.audio_bytes), sample.network_kbps.toFixed(1) + ' kb/s'])));
-    node('throughput-boundary').textContent = throughput.boundary;
+    const extra = split.first ? [split.first+'字节',split.second+'字节'] : [];
+    node('throughput-samples').replaceChildren(renderTable(['秒','有效时长','网络字节','媒体字节',...extra,'网络吞吐'],
+        (throughput.samples || []).map(s => [s.second,time(s.duration_ms),bytes(s.network_bytes),bytes(s.media_bytes),
+            ...(split.first ? [split.first_observed ? bytes(s.video_bytes) : split.missing,split.second_observed ? bytes(s.audio_bytes) : split.missing] : []), s.network_kbps.toFixed(1)+' kb/s'])));
+    node('throughput-boundary').textContent = split.note+' '+throughput.boundary;
 }
 
 function renderMediaToolCapability(name, capability) {
@@ -2275,7 +2259,7 @@ node('media-tools-form').addEventListener('submit', async event => {
     finally { button.disabled = false; }
 });
 
-function renderReport(report) {
+function renderReport(report, throughputSplit) {
     currentReport = report;
     const observed = report.manifest.observation;
     const protocol = report.manifest.protocol;
@@ -2327,7 +2311,7 @@ function renderReport(report) {
         ['原始产物状态', observed.end_reason === 'size_limit' ? '达到上限，已保留可复盘前缀' : (endLabels[observed.end_reason] || observed.end_reason || '未记录')],
     );
     renderMetrics('metrics', values);
-    renderThroughput(report);
+    renderThroughput(report, throughputSplit);
     renderRTMPControl(report.rtmp_control);
     renderHLSABR(report.hls_abr);
     renderAutomaticInvestigation(report);
@@ -2621,7 +2605,7 @@ function renderDetail(detail) {
     replay.hidden = !detail.flv_replay_available;
     replay.dataset.url = detail.flv_replay_available ? new URL(base + '/replay.flv', location.origin).href : '';
     replay.dataset.seconds = Math.min(300, Math.max(1, Math.ceil((observed.elapsed_ms + 1000) / 1000)));
-    renderReport(detail.report);
+    renderReport(detail.report, detail.throughput_split);
     renderExplanation(detail.explanation);
 }
 
